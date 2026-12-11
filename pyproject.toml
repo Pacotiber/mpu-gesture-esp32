@@ -1,0 +1,20 @@
+[project]
+name = "mlp-esp32"
+version = "0.1.0"
+description = "Reconnaissance de gestes IMU (MPU6050) avec un GRU quantifié embarqué sur ESP32"
+readme = "README.md"
+authors = [
+    { name = "Pacotiber" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "pyserial>=3.5",
+    "torch>=2.15.0",
+]
+
+[project.scripts]
+mlp-esp32 = "mlp_esp32:main"
+
+[build-system]
+requires = ["uv_build>=0.12.10,<0.13.0"]
+build-backend = "uv_build"

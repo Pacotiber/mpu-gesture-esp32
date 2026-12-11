@@ -1,0 +1,1172 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dashboard IMU · MLP ESP32</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f6f6f4;
+    --surface-1: #ffffff;
+    --surface-2: #f0f0ee;
+    --border: #e2e2de;
+    --text-primary: #191919;
+    --text-secondary: #666666;
+    --grid: #ececea;
+    --axis: #c9c9c5;
+    --series-1: #257de0;
+    --series-2: #f47230;
+    --series-3: #00b894;
+    --accent: #257de0;
+    --rec: #d93a3b;
+    --good: #0a7d1f;
+    --warn: #a86b00;
+    --pause: #6f6f6f;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --bg: #111111;
+      --surface-1: #191919;
+      --surface-2: #222222;
+      --border: #2e2e2e;
+      --text-primary: #efefef;
+      --text-secondary: #9c9c9c;
+      --grid: #262626;
+      --axis: #3a3a3a;
+      --series-1: #338ced;
+      --series-2: #e76624;
+      --series-3: #00a888;
+      --accent: #338ced;
+      --rec: #eb6263;
+      --good: #0aac23;
+      --warn: #d28e05;
+      --pause: #9c9c9c;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text-primary); }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; padding: 0 24px; border-bottom: 1px solid var(--border); background: var(--surface-1); position: sticky; top: 0; z-index: 5; }
+  header h1 { font-size: 16px; font-weight: 600; margin: 0; padding: 14px 0; }
+  nav { display: flex; flex-wrap: wrap; gap: 2px; align-self: stretch; }
+  nav button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 12px 14px; white-space: nowrap; color: var(--text-secondary); font-weight: 500; }
+  nav button.on { color: var(--text-primary); border-bottom-color: var(--accent); }
+  .pill { margin: 6px 0 6px auto; display: inline-flex; align-items: center; gap: 8px; padding: 4px 12px; border-radius: 999px; background: var(--surface-2); font-size: 13px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--pause); flex: 0 0 auto; }
+  .dot.ok { background: var(--good); } .dot.warn { background: var(--warn); } .dot.err { background: var(--rec); }
+  main { display: grid; grid-template-columns: 340px 1fr; gap: 20px; padding: 20px 24px; max-width: 1500px; margin: 0 auto; }
+  main[hidden] { display: none; }
+  @media (max-width: 1000px) { main { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 600px) { main { padding: 12px; } header { padding: 0 12px; } nav button { padding: 10px 8px; } .big { font-size: 34px; } table.conf td.cell { width: 48px; } }
+  main > * { min-width: 0; }
+  .card { overflow-x: auto; }
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+  .card h2 { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--text-secondary); margin: 0 0 12px; }
+  label { display: block; font-size: 13px; color: var(--text-secondary); margin: 10px 0 4px; }
+  input, select, textarea { width: 100%; font: inherit; color: var(--text-primary); background: var(--surface-1); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }
+  textarea { min-height: 118px; resize: vertical; font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+  .row { display: flex; gap: 8px; align-items: end; }
+  .row > * { flex: 1; }
+  .check { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: var(--text-primary); }
+  .check input, td input[type=checkbox] { width: auto; }
+  button { font: inherit; padding: 7px 14px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text-primary); cursor: pointer; }
+  button:hover:not(:disabled) { filter: brightness(0.96); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { background: var(--rec); border-color: var(--rec); color: #fff; }
+  button.small { padding: 4px 10px; font-size: 13px; flex: 0 0 auto; }
+  .btns { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; align-items: center; }
+  .hint { color: var(--text-secondary); font-size: 12.5px; margin-top: 8px; }
+  .err { color: var(--rec); font-size: 13px; margin-top: 8px; white-space: pre-wrap; }
+  .warnbox { border-left: 3px solid var(--warn); background: var(--surface-2); padding: 8px 12px; border-radius: 4px; font-size: 13px; margin-top: 10px; }
+  .warnbox.err { border-left-color: var(--rec); color: var(--text-primary); }
+  .total { margin-top: 10px; font-size: 13px; }
+  .total b { font-variant-numeric: tabular-nums; }
+  .labels { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .labels button.active { background: var(--rec); border-color: var(--rec); color: #fff; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface-2); font-size: 13px; cursor: pointer; user-select: none; }
+  .chip.off { opacity: .5; text-decoration: line-through; }
+  .chip small { color: var(--text-secondary); }
+
+  /* panneau de consigne */
+  .prompt { display: grid; grid-template-columns: 1fr auto; gap: 8px 24px; align-items: center; min-height: 170px; }
+  .prompt .state { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--text-secondary); display: flex; align-items: center; gap: 8px; }
+  .recdot { width: 10px; height: 10px; border-radius: 50%; background: var(--rec); animation: blink 1s infinite; display: inline-block; }
+  @keyframes blink { 50% { opacity: .25; } }
+  .big { font-size: 48px; font-weight: 700; line-height: 1.1; word-break: break-word; }
+  .big.pause { color: var(--text-secondary); }
+  .prompt .count { font-size: 64px; font-weight: 700; font-variant-numeric: tabular-nums; grid-row: span 2; text-align: right; }
+  .prompt .nextline { color: var(--text-secondary); font-size: 15px; }
+  .bar { height: 6px; background: var(--surface-2); border-radius: 3px; overflow: hidden; grid-column: span 2; }
+  .bar > div { height: 100%; width: 0; background: var(--accent); border-radius: 3px; transition: width .1s linear; }
+  .bar.overall > div { background: var(--text-secondary); }
+  .frozen { grid-column: span 2; background: var(--rec); color: #fff; border-radius: 6px; padding: 8px 12px; font-weight: 600; }
+  .stats { display: flex; gap: 24px; flex-wrap: wrap; grid-column: span 2; font-size: 13px; color: var(--text-secondary); }
+  .stats b { color: var(--text-primary); font-variant-numeric: tabular-nums; font-weight: 600; }
+
+  /* graphes */
+  .chart-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 6px; }
+  .chart-head h3 { font-size: 14px; margin: 0; font-weight: 600; }
+  .chart-head .unit { color: var(--text-secondary); font-size: 13px; }
+  .legend { margin-left: auto; display: flex; gap: 14px; font-size: 13px; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend i { width: 14px; height: 2px; border-radius: 1px; display: inline-block; }
+  .chart-wrap { position: relative; }
+  canvas { width: 100%; height: 220px; display: block; }
+  .tip { position: absolute; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; font-size: 12.5px; box-shadow: 0 2px 8px rgba(0,0,0,.12); display: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .tip .k { display: inline-block; width: 10px; height: 2px; margin-right: 6px; vertical-align: middle; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--text-secondary); font-weight: 600; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tr.sel td { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+  code { font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; }
+  pre.log { background: var(--surface-2); border-radius: 6px; padding: 10px 12px; font: 12px/1.45 ui-monospace, Consolas, monospace; max-height: 300px; overflow: auto; white-space: pre-wrap; margin: 10px 0 0; }
+  details summary { cursor: pointer; color: var(--text-secondary); font-size: 13px; margin-top: 10px; }
+
+  /* résultats */
+  .kpis { display: flex; gap: 32px; flex-wrap: wrap; align-items: flex-end; }
+  .kpi .v { font-size: 40px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.1; }
+  .kpi .v.small { font-size: 22px; }
+  .kpi .l { color: var(--text-secondary); font-size: 13px; }
+  table.conf { width: auto; margin-top: 14px; border-collapse: separate; border-spacing: 3px; }
+  table.conf td, table.conf th { text-align: center; border: 0; padding: 0; }
+  table.conf td.cell { width: 72px; height: 44px; border-radius: 6px; font-variant-numeric: tabular-nums; font-weight: 600; }
+  table.conf th.rowh { text-align: right; padding-right: 10px; white-space: nowrap; }
+  table.conf th.colh { padding-bottom: 6px; font-size: 12.5px; max-width: 72px; overflow: hidden; text-overflow: ellipsis; }
+  table.conf td.side { padding-left: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums; text-align: left; }
+  .axis-note { color: var(--text-secondary); font-size: 12.5px; margin-top: 6px; }
+
+  /* test en direct */
+  .live-top { display: flex; align-items: flex-end; gap: 24px; min-height: 64px; }
+  .live-conf { font-size: 22px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+  .pbars { margin-top: 16px; display: grid; grid-template-columns: max-content 1fr 56px; gap: 8px 12px; align-items: center; }
+  .pbars .name { font-size: 14px; }
+  .pbars .track { height: 18px; background: var(--surface-2); border-radius: 4px; overflow: hidden; }
+  .pbars .fill { height: 100%; background: var(--series-1); border-radius: 0 4px 4px 0; transition: width .15s linear; }
+  .pbars .val { text-align: right; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
+  .pbars .name.top { font-weight: 700; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 1100px) { .grid2 { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Dashboard IMU</h1>
+  <nav id="tabs">
+    <button data-tab="acq" class="on">Acquisition</button>
+    <button data-tab="dataset">Dataset</button>
+    <button data-tab="train">Entraînement</button>
+    <button data-tab="test">Test</button>
+  </nav>
+  <span class="pill" id="jobPill" hidden><span class="recdot" style="width:8px;height:8px;background:var(--warn)"></span><span id="jobPillText"></span></span>
+  <span class="pill" id="connPill"><span class="dot" id="connDot"></span><span id="connText">Déconnecté</span></span>
+</header>
+
+<!-- ======================================================= ACQUISITION -->
+<main id="tab-acq">
+  <aside>
+    <section class="card">
+      <h2>1 · Connexion</h2>
+      <label for="port">Port série</label>
+      <div class="row">
+        <select id="port"></select>
+        <button class="small" id="refreshPorts" title="Rafraîchir la liste">↻</button>
+      </div>
+      <label for="baud">Vitesse</label>
+      <select id="baud">
+        <option value="921600" selected>921600 bauds (sketch à 300 Hz)</option>
+        <option value="115200">115200 bauds (ancien sketch à 45 Hz)</option>
+      </select>
+      <label class="check"><input type="checkbox" id="resetOnConnect" checked> Redémarrer l'ESP32 à la connexion (recalibre le gyro)</label>
+      <div class="btns">
+        <button class="primary" id="connectBtn">Connecter</button>
+        <button id="disconnectBtn" disabled>Déconnecter</button>
+        <button id="resetBtn" disabled title="Relance la calibration du gyro (capteur immobile)">Recalibrer</button>
+      </div>
+      <div class="hint">Ferme le Moniteur série de l'IDE Arduino avant de connecter : un seul programme à la fois peut ouvrir le port.</div>
+      <div class="err" id="connErr"></div>
+    </section>
+
+    <section class="card">
+      <h2>2 · Mouvements</h2>
+      <label for="movements">Un mouvement par ligne (ce sera le label)</label>
+      <textarea id="movements" spellcheck="false">coup
+huit
+gooning
+bruit</textarea>
+      <div class="hint">Une classe « repos » aide le MLP à reconnaître quand rien ne se passe.</div>
+    </section>
+
+    <section class="card">
+      <h2>3a · Séance guidée</h2>
+      <div class="row">
+        <div><label for="segSec">Durée d'une répétition (s)</label><input type="number" id="segSec" value="3" min="1" step="0.5"></div>
+        <div><label for="reps">Répétitions par mouvement</label><input type="number" id="reps" value="100" min="1" step="1"></div>
+      </div>
+      <div class="row">
+        <div><label for="pauseSec">Pause entre répétitions (s)</label><input type="number" id="pauseSec" value="1" min="0" step="0.5"></div>
+        <div><label for="countSec">Décompte avant chaque mouvement (s)</label><input type="number" id="countSec" value="5" min="0" step="1"></div>
+      </div>
+      <div class="hint">Toutes les répétitions d'un mouvement d'affilée, puis le suivant. Chaque répétition donne un CSV dans <code>data/classes/&lt;mouvement&gt;/</code>.</div>
+      <label class="check"><input type="checkbox" id="beep" checked> Bip au début / à la fin de chaque mouvement</label>
+      <div class="total">Durée totale : <b id="totalTime">–</b> · enregistré : <b id="recTime">–</b></div>
+      <div class="btns">
+        <button class="primary" id="guidedStart" disabled>Démarrer la séance</button>
+        <button id="guidedPause" disabled title="Barre d'espace">Pause</button>
+        <button class="danger" id="stopBtn" disabled>Arrêter</button>
+      </div>
+      <div class="hint">Pause possible à tout moment (bouton ou barre d'espace) : la répétition interrompue est jetée et refaite à la reprise, après 3 s de décompte.</div>
+      <div class="err" id="recErr"></div>
+    </section>
+
+    <section class="card">
+      <h2>3b · Mode libre</h2>
+      <div class="hint" style="margin-top:0">Clique un mouvement pour enregistrer sous ce label, re-clique pour mettre en pause. « Terminer » ferme le fichier.</div>
+      <div class="labels" id="manualLabels"></div>
+      <div class="btns"><button class="danger" id="manualStop" disabled>Terminer</button></div>
+    </section>
+  </aside>
+
+  <div>
+    <section class="card prompt" id="prompt">
+      <div>
+        <div class="state" id="pState">En attente</div>
+        <div class="big pause" id="pBig">Connecte l'ESP32</div>
+        <div class="nextline" id="pNext">&nbsp;</div>
+      </div>
+      <div class="count" id="pCount"></div>
+      <div class="bar"><div id="pBar"></div></div>
+      <div class="bar overall"><div id="pOverall"></div></div>
+      <div class="frozen" id="frozenWarn" hidden>⚠ Capteur figé : le MPU6050 ne répond plus (fil SDA/SCL débranché ?). Ces données seront retirées à la génération des CSV, refais ce mouvement.</div>
+      <div class="stats">
+        <span>Fréquence mesurée <b id="sHz">–</b> Hz</span>
+        <span>Échantillons enregistrés <b id="sRows">0</b></span>
+        <span>Fichier <b id="sFile">–</b></span>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="chart-head">
+        <h3>Accéléromètre</h3><span class="unit">g · 10 dernières secondes</span>
+        <div class="legend"><span><i style="background:var(--series-1)"></i>ax</span><span><i style="background:var(--series-2)"></i>ay</span><span><i style="background:var(--series-3)"></i>az</span></div>
+      </div>
+      <div class="chart-wrap"><canvas id="cAcc"></canvas><div class="tip" id="tAcc"></div></div>
+    </section>
+
+    <section class="card">
+      <div class="chart-head">
+        <h3>Gyroscope</h3><span class="unit">°/s · 10 dernières secondes</span>
+        <div class="legend"><span><i style="background:var(--series-1)"></i>gx</span><span><i style="background:var(--series-2)"></i>gy</span><span><i style="background:var(--series-3)"></i>gz</span></div>
+      </div>
+      <div class="chart-wrap"><canvas id="cGyr"></canvas><div class="tip" id="tGyr"></div></div>
+    </section>
+  </div>
+</main>
+
+<!-- ======================================================= DATASET -->
+<main id="tab-dataset" hidden>
+  <aside>
+    <section class="card">
+      <h2>Paramètres des fenêtres</h2>
+      <div class="row">
+        <div><label for="dWindow">Fenêtre (échant.)</label><input type="number" id="dWindow" placeholder="auto" min="5" step="1"></div>
+        <div><label for="dStride">Pas</label><input type="number" id="dStride" placeholder="auto" min="1" step="1"></div>
+      </div>
+      <div class="row">
+        <div><label for="dTrim">Bords retirés (s)</label><input type="number" id="dTrim" value="0.25" min="0" step="0.05"></div>
+        <div><label for="dTest">Part en test</label><input type="number" id="dTest" value="0.2" min="0" max="0.9" step="0.05"></div>
+      </div>
+      <div class="hint" id="dWinInfo"></div>
+      <div class="btns">
+        <button class="primary" id="dBuild">Générer les CSV</button>
+        <button id="dRepo" title="Toutes les répétitions de data/Dataset_mpu_movement (7 personnes) : 100 Hz, 2 s, chaque répétition normalisée sur elle-même. Les séances cochées sont ignorées.">Dataset du dépôt (7 personnes)</button>
+        <button id="dNorm" title="Écrit une copie normalisée (z-score) des séances cochées dans data/normalized/">Normaliser la sélection</button>
+        <button class="danger" id="dStop" hidden>Arrêter</button>
+      </div>
+      <div class="err" id="dErr"></div>
+      <div class="hint">Le test se fait sur des répétitions entières jamais vues à l'entraînement. Les passages où le capteur était figé sont retirés.</div>
+    </section>
+  </aside>
+  <div>
+    <section class="card">
+      <h2>Séances à utiliser</h2>
+      <div id="dSessions"><div class="hint">Aucune séance enregistrée.</div></div>
+      <label style="margin-top:14px">Classes du dataset <span style="font-weight:400">(clique pour exclure une classe)</span></label>
+      <div class="labels" id="dLabels"></div>
+      <div id="dWarn"></div>
+    </section>
+    <section class="card">
+      <h2>Dataset actuel</h2>
+      <div id="dSummary"><div class="hint">Pas encore de dataset.</div></div>
+      <details id="dLogBox"><summary>Journal (génération / normalisation)</summary><pre class="log" id="dLog"></pre></details>
+    </section>
+  </div>
+</main>
+
+<!-- ======================================================= ENTRAÎNEMENT -->
+<main id="tab-train" hidden>
+  <aside>
+    <section class="card">
+      <h2>Réseau</h2>
+      <label for="tArch">Type de modèle</label>
+      <select id="tArch">
+        <option value="mlp" selected>MLP (couches denses)</option>
+        <option value="cnn">CNN 1D (convolutions dans le temps)</option>
+        <option value="gru">GRU (réseau récurrent)</option>
+      </select>
+      <label for="tHidden" id="tHiddenLabel">Couches cachées</label><input id="tHidden" value="64, 32">
+      <div class="hint" id="tArchHint"></div>
+      <div class="row">
+        <div><label for="tDropout">Dropout</label><input type="number" id="tDropout" value="0.5" min="0" max="0.9" step="0.05"></div>
+        <div><label for="tNoise">Bruit (augm.)</label><input type="number" id="tNoise" value="0.3" min="0" step="0.05"></div>
+      </div>
+      <div class="row">
+        <div><label for="tLr">Learning rate</label><input type="number" id="tLr" value="0.001" min="0" step="0.0001"></div>
+        <div><label for="tWd">Weight decay (AdamW)</label><input type="number" id="tWd" value="0.01" min="0" step="0.001"></div>
+      </div>
+      <div class="row">
+        <div><label for="tEpochs">Époques max</label><input type="number" id="tEpochs" value="400" min="1" step="10"></div>
+        <div><label for="tPatience">Patience</label><input type="number" id="tPatience" value="60" min="1" step="5"></div>
+      </div>
+      <div class="row">
+        <div><label for="tBatch">Batch</label><input type="number" id="tBatch" value="32" min="1" step="1"></div>
+        <div><label for="tSeed">Seed</label><input type="number" id="tSeed" value="0" step="1"></div>
+      </div>
+      <div class="btns">
+        <button class="primary" id="tStart">Entraîner</button>
+        <button class="danger" id="tStop" hidden>Arrêter</button>
+      </div>
+      <div class="err" id="tErr"></div>
+      <div class="hint" id="tDataInfo"></div>
+    </section>
+  </aside>
+  <div>
+    <section class="card">
+      <div class="kpis" id="tKpis"><div class="hint">Pas encore de modèle entraîné.</div></div>
+      <div id="tStale"></div>
+    </section>
+    <div class="grid2">
+      <section class="card">
+        <div class="chart-head"><h3>Perte</h3><span class="unit">par époque</span>
+          <div class="legend"><span><i style="background:var(--series-1)"></i>train</span><span><i style="background:var(--series-2)"></i>validation</span></div></div>
+        <div class="chart-wrap"><canvas id="cLoss"></canvas><div class="tip" id="tipLoss"></div></div>
+      </section>
+      <section class="card">
+        <div class="chart-head"><h3>Précision</h3><span class="unit">% de bonnes réponses</span>
+          <div class="legend"><span><i style="background:var(--series-1)"></i>train</span><span><i style="background:var(--series-2)"></i>validation</span></div></div>
+        <div class="chart-wrap"><canvas id="cAccE"></canvas><div class="tip" id="tipAccE"></div></div>
+      </section>
+    </div>
+    <section class="card">
+      <h2>Matrice de confusion sur le test</h2>
+      <div id="tConf"><div class="hint">Disponible après un entraînement.</div></div>
+      <details><summary>Journal de l'entraînement</summary><pre class="log" id="tLog"></pre></details>
+    </section>
+  </div>
+</main>
+
+<!-- ======================================================= TEST -->
+<main id="tab-test" hidden>
+  <aside>
+    <section class="card">
+      <h2>Modèle</h2>
+      <div id="xModel"><div class="hint">Pas encore de modèle.</div></div>
+    </section>
+    <section class="card">
+      <h2>Évaluer sur des séances</h2>
+      <div class="hint" style="margin-top:0">Pour une mesure honnête, enregistre une nouvelle séance (onglet Acquisition) et teste le modèle dessus : toutes ses fenêtres servent de test.</div>
+      <div id="xSessions" style="margin-top:10px"></div>
+      <div class="btns">
+        <button class="primary" id="xEval">Évaluer</button>
+        <button class="danger" id="xStop" hidden>Arrêter</button>
+      </div>
+      <div class="err" id="xLeak"></div>
+      <div class="err" id="xErr"></div>
+    </section>
+  </aside>
+  <div>
+    <section class="card">
+      <h2>Prédiction de l'ESP32 (modèle embarqué)</h2>
+      <div class="hint" id="eHint" style="margin-top:0">Connecte l'ESP32 flashé avec <code>esp32_gru</code> (onglet Acquisition) : il classe lui-même les 2 dernières secondes, toutes les 200 ms.</div>
+      <div class="live-top" style="margin-top:14px">
+        <div class="big pause" id="eTop">–</div>
+        <div class="live-conf" id="eConf"></div>
+      </div>
+      <div class="hint" id="eHist"></div>
+    </section>
+    <section class="card">
+      <h2>Test en direct avec le capteur</h2>
+      <div class="btns" style="margin-top:0">
+        <button class="primary" id="lStart">Démarrer</button>
+        <button id="lStop" hidden>Arrêter</button>
+        <span class="hint" id="lHint" style="margin:0"></span>
+        <span id="lSimBox" hidden style="margin-left:auto;display:inline-flex;gap:8px;align-items:center"><span class="hint" style="margin:0">Simulation, imiter :</span> <select id="lSim" style="width:auto"></select></span>
+      </div>
+      <div class="err" id="lErr"></div>
+      <div class="live-top" style="margin-top:14px">
+        <div class="big pause" id="lTop">–</div>
+        <div class="live-conf" id="lConf"></div>
+      </div>
+      <div class="pbars" id="lBars"></div>
+      <div class="hint" id="lNote"></div>
+    </section>
+    <section class="card">
+      <h2>Résultat de l'évaluation</h2>
+      <div id="xResult"><div class="hint">Lance une évaluation à gauche.</div></div>
+      <details><summary>Journal de l'évaluation</summary><pre class="log" id="xLog"></pre></details>
+    </section>
+  </div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const pct = (v, d = 1) => v == null ? "–" : (100 * v).toFixed(d) + " %";
+const sum = (a) => a.reduce((x, y) => x + y, 0);
+const WINDOW_S = 10;
+let lastIdx = 0, samples = [], state = null, lastStepKey = null;
+let sessions = [], modelInfo = null, job = null, jobProgress = [], lastJobStatus = null;
+let dSelected = null, dExcluded = new Set(), xSelected = new Set();
+
+async function api(path, body) {
+  const opt = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  const r = await fetch(path, opt);
+  return r.json();
+}
+
+// ---------- onglets
+let currentTab = "acq";
+function showTab(t) {
+  currentTab = t;
+  for (const b of document.querySelectorAll("#tabs button")) b.classList.toggle("on", b.dataset.tab === t);
+  for (const m of document.querySelectorAll("main")) m.hidden = m.id !== "tab-" + t;
+  if (t !== "acq") { loadSessions(); loadModel(); }
+  setTimeout(() => { chLoss.draw(); chAccE.draw(); }, 0);
+}
+document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
+
+// ======================================================= ACQUISITION
+async function loadPorts() {
+  const ports = await api("/api/ports");
+  const sel = $("port"), prev = sel.value;
+  sel.innerHTML = "";
+  for (const p of ports) {
+    const o = document.createElement("option");
+    o.value = p.device; o.textContent = `${p.device} — ${p.description}`;
+    sel.appendChild(o);
+  }
+  if (!ports.length) sel.innerHTML = "<option value=''>Aucun port détecté</option>";
+  const esp = ports.find(p => /CP210|CH340|CH910/.test(p.description || ""));
+  if (prev && ports.some(p => p.device === prev)) sel.value = prev;
+  else if (esp) sel.value = esp.device;
+}
+
+function movements() { return $("movements").value.split("\n").map(s => s.trim()).filter(Boolean); }
+function normLabel(m) { return m.normalize("NFKD").replace(/[^\x00-\x7f]/g, "").trim().toLowerCase().replace(/[\s\-]+/g, "_").replace(/[^a-z0-9_]/g, ""); }
+function fmtDur(s) { s = Math.round(s); const m = Math.floor(s / 60), r = s % 60; return m ? `${m} min ${String(r).padStart(2, "0")} s` : `${r} s`; }
+
+function updateTotals() {
+  const n = movements().length, seg = +$("segSec").value, reps = +$("reps").value, p = +$("pauseSec").value, c = +$("countSec").value;
+  const k = n * reps;
+  $("totalTime").textContent = k ? fmtDur(n * (c + reps * seg + Math.max(0, reps - 1) * p)) : "–";
+  $("recTime").textContent = k ? `${fmtDur(seg * reps)} par mouvement` : "–";
+  renderManualLabels();
+}
+
+function renderManualLabels() {
+  const cur = state?.rec?.mode === "manual" ? state.rec.label : null;
+  const guided = state?.rec?.mode === "guided";
+  const streaming = state?.conn?.state === "streaming";
+  const busy = state?.job?.status === "running";
+  const box = $("manualLabels");
+  const keyNow = movements().join("|") + "#" + cur + "#" + guided + "#" + streaming + "#" + busy;
+  if (box.dataset.key === keyNow) return;
+  box.dataset.key = keyNow;
+  box.innerHTML = "";
+  for (const m of movements()) {
+    const b = document.createElement("button");
+    const norm = normLabel(m);
+    b.textContent = m;
+    b.className = "small" + (cur === norm ? " active" : "");
+    b.disabled = guided || !streaming || (busy && cur !== norm);
+    b.onclick = async () => {
+      unlockAudio();
+      const r = cur === norm ? await api("/api/manual/pause", {}) : await api("/api/manual/start", { label: m });
+      $("recErr").textContent = r.error || "";
+    };
+    box.appendChild(b);
+  }
+}
+
+let audio = null;
+function unlockAudio() { if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)(); }
+function beep(freq, dur = 0.15) {
+  if (!audio || !$("beep").checked) return;
+  const o = audio.createOscillator(), g = audio.createGain();
+  o.frequency.value = freq; o.connect(g); g.connect(audio.destination);
+  g.gain.setValueAtTime(0.15, audio.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + dur);
+  o.start(); o.stop(audio.currentTime + dur);
+}
+
+const css = () => getComputedStyle(document.documentElement);
+function niceStep(raw) { const p = Math.pow(10, Math.floor(Math.log10(raw))); const n = raw / p; return (n < 1.5 ? 1 : n < 3 ? 2 : n < 7 ? 5 : 10) * p; }
+function fmt(v, step) { const d = Math.max(0, -Math.floor(Math.log10(step))); return (Math.abs(v) < step / 1e6 ? 0 : v).toFixed(d); }
+function fitCanvas(c) {
+  const dpr = window.devicePixelRatio || 1, W = c.clientWidth, H = c.clientHeight;
+  if (c.width !== W * dpr || c.height !== H * dpr) { c.width = W * dpr; c.height = H * dpr; }
+  const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  return [g, W, H];
+}
+
+// graphe temps réel IMU (crosshair + infobulle)
+class Chart {
+  constructor(canvas, tip, offset, names, unit, minRange) {
+    Object.assign(this, { canvas, tip, offset, names, unit, minRange, hoverX: null });
+    canvas.addEventListener("mousemove", e => { this.hoverX = e.offsetX; });
+    canvas.addEventListener("mouseleave", () => { this.hoverX = null; tip.style.display = "none"; });
+  }
+  draw(data, tNow) {
+    if (!this.canvas.clientWidth) return;
+    const [g, W, H] = fitCanvas(this.canvas), cs = css();
+    const col = ["--series-1", "--series-2", "--series-3"].map(v => cs.getPropertyValue(v).trim());
+    const L = 48, R = 44, T = 8, B = 22, pw = W - L - R, ph = H - T - B;
+    const t0 = tNow - WINDOW_S;
+    const pts = data.filter(d => d[1] >= t0);
+    let lo = Infinity, hi = -Infinity;
+    for (const d of pts) for (let k = 0; k < 3; k++) { const v = d[2 + this.offset + k]; if (v < lo) lo = v; if (v > hi) hi = v; }
+    if (!isFinite(lo)) { lo = -this.minRange; hi = this.minRange; }
+    const mid = (lo + hi) / 2, half = Math.max((hi - lo) / 2 * 1.1, this.minRange);
+    lo = mid - half; hi = mid + half;
+    const X = t => L + (t - t0) / WINDOW_S * pw, Y = v => T + (hi - v) / (hi - lo) * ph;
+    g.font = "11px system-ui, sans-serif"; g.fillStyle = cs.getPropertyValue("--text-secondary"); g.lineWidth = 1;
+    const step = niceStep((hi - lo) / 4);
+    g.strokeStyle = cs.getPropertyValue("--grid"); g.textAlign = "right"; g.textBaseline = "middle";
+    for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) {
+      const y = Math.round(Y(v)) + .5;
+      g.beginPath(); g.moveTo(L, y); g.lineTo(L + pw, y); g.stroke();
+      g.fillText(fmt(v, step), L - 6, y);
+    }
+    if (lo < 0 && hi > 0) { g.strokeStyle = cs.getPropertyValue("--axis"); const y = Math.round(Y(0)) + .5; g.beginPath(); g.moveTo(L, y); g.lineTo(L + pw, y); g.stroke(); }
+    g.textAlign = "center"; g.textBaseline = "top";
+    for (let s = 0; s <= WINDOW_S; s += 2) g.fillText(s === WINDOW_S ? "maintenant" : `−${WINDOW_S - s} s`, X(t0 + s), T + ph + 6);
+    g.save(); g.beginPath(); g.rect(L, T, pw, ph); g.clip();
+    g.lineWidth = 2; g.lineJoin = "round";
+    for (let k = 0; k < 3; k++) {
+      g.strokeStyle = col[k]; g.beginPath();
+      if (pts.length <= 2 * pw) {
+        pts.forEach((d, i) => { const x = X(d[1]), y = Y(d[2 + this.offset + k]); i ? g.lineTo(x, y) : g.moveTo(x, y); });
+      } else {
+        let col = null, mn = 0, mx = 0, first = true;
+        const flush = () => { if (col === null) return; const x = L + col + .5; if (first) { g.moveTo(x, Y(mn)); first = false; } else g.lineTo(x, Y(mn)); g.lineTo(x, Y(mx)); };
+        for (const d of pts) {
+          const c = Math.floor(X(d[1]) - L), v = d[2 + this.offset + k];
+          if (c !== col) { flush(); col = c; mn = mx = v; } else { if (v < mn) mn = v; if (v > mx) mx = v; }
+        }
+        flush();
+      }
+      g.stroke();
+    }
+    g.restore();
+    if (pts.length) {
+      const last = pts[pts.length - 1];
+      const labs = [0, 1, 2].map(k => ({ k, y: Y(last[2 + this.offset + k]) })).sort((a, b) => a.y - b.y);
+      for (let i = 1; i < 3; i++) if (labs[i].y - labs[i - 1].y < 13) labs[i].y = labs[i - 1].y + 13;
+      g.textAlign = "left"; g.textBaseline = "middle";
+      for (const l of labs) {
+        const y = Math.min(Math.max(l.y, T + 4), T + ph);
+        g.fillStyle = col[l.k]; g.fillRect(L + pw + 4, y - 1, 6, 2);
+        g.fillStyle = cs.getPropertyValue("--text-primary"); g.fillText(this.names[l.k], L + pw + 13, y);
+      }
+    }
+    if (this.hoverX !== null && pts.length && this.hoverX >= L && this.hoverX <= L + pw) {
+      const tH = t0 + (this.hoverX - L) / pw * WINDOW_S;
+      let best = pts[0];
+      for (const d of pts) if (Math.abs(d[1] - tH) < Math.abs(best[1] - tH)) best = d;
+      const x = Math.round(X(best[1])) + .5;
+      g.strokeStyle = cs.getPropertyValue("--axis"); g.lineWidth = 1;
+      g.beginPath(); g.moveTo(x, T); g.lineTo(x, T + ph); g.stroke();
+      for (let k = 0; k < 3; k++) {
+        g.beginPath(); g.arc(x, Y(best[2 + this.offset + k]), 4, 0, 2 * Math.PI);
+        g.fillStyle = col[k]; g.fill(); g.lineWidth = 2; g.strokeStyle = cs.getPropertyValue("--surface-1"); g.stroke();
+      }
+      this.tip.innerHTML = `<div style="color:var(--text-secondary)">−${(tNow - best[1]).toFixed(2)} s</div>` +
+        [0, 1, 2].map(k => `<div><span class="k" style="background:${col[k]}"></span>${this.names[k]} <b>${best[2 + this.offset + k].toFixed(2)}</b> ${this.unit}</div>`).join("");
+      this.tip.style.display = "block";
+      const tw = this.tip.offsetWidth;
+      this.tip.style.left = (x + 12 + tw > W ? x - 12 - tw : x + 12) + "px";
+      this.tip.style.top = "8px";
+    }
+  }
+}
+const cAcc = new Chart($("cAcc"), $("tAcc"), 0, ["ax", "ay", "az"], "g", 0.25);
+const cGyr = new Chart($("cGyr"), $("tGyr"), 3, ["gx", "gy", "gz"], "°/s", 20);
+
+const CONN_TEXT = { disconnected: "Déconnecté", waiting: "Connecté, en attente de données…", calibrating: "Calibration du gyro, ne bouge pas", streaming: "Réception", error: "Erreur" };
+
+function renderAcq(s) {
+  const c = s.conn, dot = $("connDot");
+  dot.className = "dot " + ({ streaming: "ok", calibrating: "warn", waiting: "warn", error: "err" }[c.state] || "");
+  $("connText").textContent = (c.port ? c.port + " · " : "") + CONN_TEXT[c.state] + (c.state === "streaming" ? ` · ${c.hz} Hz` : "");
+  $("connErr").textContent = c.error || "";
+  $("frozenWarn").hidden = !c.frozen;
+  if (c.frozen) { dot.className = "dot err"; $("connText").textContent = (c.port || "") + " · Capteur figé, vérifie les fils"; }
+  const connected = !!c.port && c.state !== "error";  // après une coupure (câble…), Connecter redevient cliquable
+  const busy = s.job?.status === "running";
+  $("connectBtn").disabled = connected;
+  $("disconnectBtn").disabled = !connected;
+  $("resetBtn").disabled = !connected || !!s.rec;
+  const rec = s.rec;
+  $("guidedStart").disabled = c.state !== "streaming" || !!rec || busy;
+  $("guidedStart").title = busy ? "Une tâche tourne (CSV / entraînement / test) : attends la fin" : "";
+  $("stopBtn").disabled = !rec || rec.mode !== "guided";
+  $("guidedPause").disabled = !rec || rec.mode !== "guided";
+  $("guidedPause").textContent = s.guided?.paused ? "Reprendre" : "Pause";
+  $("guidedPause").className = s.guided?.paused ? "primary" : "";
+  $("manualStop").disabled = !rec || rec.mode === "guided";
+  $("sHz").textContent = c.hz ? c.hz.toFixed(1) : "–";
+  $("sRows").textContent = rec ? rec.rows : (s.last_session ? s.last_session.rows : 0);
+  $("sFile").textContent = rec ? rec.session_id + ".csv" : (s.last_session?.file || "–");
+  renderManualLabels();
+
+  const P = { state: $("pState"), big: $("pBig"), next: $("pNext"), count: $("pCount"), bar: $("pBar"), all: $("pOverall") };
+  P.big.className = "big";
+  const g = s.guided;
+  let stepKey = null;
+  if (g && g.paused) {
+    stepKey = "paused";
+    P.count.textContent = ""; P.all.style.width = (100 * g.elapsed / g.duration) + "%"; P.bar.style.width = "0";
+    P.state.textContent = `En pause · ${g.block_label || ""} ${g.rep ? `${g.rep - 1} / ${g.reps} faits` : ""}`;
+    P.big.textContent = "En pause"; P.big.className = "big pause";
+    P.next.textContent = "Rien n'est enregistré. Reprendre : bouton ou barre d'espace (la répétition interrompue sera refaite).";
+  } else if (g && g.step) {
+    stepKey = g.step.kind + ":" + g.done + ":" + g.step.label;
+    P.bar.style.width = (100 * (1 - g.remaining / g.step_duration)) + "%";
+    P.all.style.width = (100 * g.elapsed / g.duration) + "%";
+    P.count.textContent = Math.ceil(g.remaining);
+    if (g.step.kind === "move") {
+      P.state.innerHTML = `<span class="recdot"></span>Enregistrement · ${esc(g.step.label)} ${g.rep} / ${g.reps} · total ${g.done + 1} / ${g.total}`;
+      P.big.textContent = g.step.label;
+      P.next.textContent = g.rep < g.reps ? `Encore ${g.reps - g.rep} fois` : (g.next ? `Ensuite : ${g.next}` : "Dernière répétition");
+    } else {
+      P.state.textContent = g.resume ? "Reprise" : g.step.kind === "countdown" ? "Nouveau mouvement" : `Pause · ${g.block_label} ${g.rep - 1} / ${g.reps} faits`;
+      P.big.textContent = g.next ? (g.step.kind === "countdown" && !g.resume ? `${g.next} × ${g.reps}` : `Prochain : ${g.next}`) : "…";
+      P.big.className = "big pause";
+      P.next.textContent = "Mets-toi en position de départ";
+    }
+  } else if (rec && rec.mode !== "guided") {
+    P.count.textContent = ""; P.bar.style.width = "0"; P.all.style.width = "0";
+    if (rec.label) { P.state.innerHTML = `<span class="recdot"></span>Mode libre · enregistrement`; P.big.textContent = rec.label; }
+    else { P.state.textContent = "Mode libre · en pause"; P.big.textContent = "Choisis un mouvement"; P.big.className = "big pause"; }
+    P.next.textContent = Object.entries(rec.rows_per_label).map(([k, v]) => `${k} : ${v}`).join(" · ") || " ";
+  } else {
+    P.count.textContent = ""; P.bar.style.width = "0"; P.all.style.width = "0";
+    P.big.className = "big pause";
+    if (c.state === "streaming") {
+      P.state.textContent = "Prêt";
+      P.big.textContent = "Lance une séance";
+      P.next.textContent = s.last_session ? `Dernière séance : ${s.last_session.session_id}, ${s.last_session.rows} échantillons (${s.last_session.status})` : `Calibration gyro ${c.calibration_seen ? "faite au démarrage" : "non observée (clique Recalibrer si besoin)"}`;
+    } else if (c.state === "calibrating") {
+      P.state.textContent = "Calibration"; P.big.textContent = "Ne bouge pas le capteur"; P.next.textContent = "Mesure du décalage du gyro (≈ 1 s)";
+    } else if (c.state === "waiting") {
+      P.state.textContent = "Connexion"; P.big.textContent = "En attente de l'ESP32…"; P.next.textContent = c.last_text ? `Reçu : ${c.last_text}` : "Si rien n'arrive, clique Recalibrer ou appuie sur EN.";
+    } else {
+      P.state.textContent = "En attente"; P.big.textContent = "Connecte l'ESP32"; P.next.textContent = " ";
+    }
+  }
+  if (stepKey !== lastStepKey) {
+    if (stepKey?.startsWith("move")) beep(880);
+    else if (lastStepKey?.startsWith("move")) beep(440, 0.25);
+    lastStepKey = stepKey;
+  }
+}
+
+// ======================================================= séances (Dataset / Test)
+async function loadSessions() {
+  sessions = await api("/api/sessions");
+  renderDataset(); renderTestSessions();
+}
+
+function labelsOf(sel) {
+  const m = new Map();
+  for (const s of sessions) if (sel.has(s.session_id)) for (const [k, v] of Object.entries(s.rows_per_label || {})) {
+    const e = m.get(k) || { rows: 0, sessions: 0, reps: 0 }; e.rows += v; e.sessions += 1; e.reps += (s.segments_per_label || {})[k] || 0; m.set(k, e);
+  }
+  return m;
+}
+
+function sessionTable(id, selected, onToggle, extra, compact) {
+  if (!sessions.length) { $(id).innerHTML = "<div class='hint'>Aucune séance enregistrée.</div>"; return; }
+  if (compact) {
+    let h = "<table>";
+    for (const s of sessions) {
+      const on = selected.has(s.session_id), when = (s.started_at || "").replace("T", " ").slice(0, 16);
+      h += `<tr class="${on ? "sel" : ""}"><td style="width:24px"><input type="checkbox" data-sid="${esc(s.session_id)}" ${on ? "checked" : ""}></td>
+        <td>${esc(when)} · ${s.recorded_seconds ?? "–"} s<div class="hint" style="margin:0">${esc(Object.keys(s.rows_per_label || {}).join(", "))} · ${esc(s.status)}</div></td><td>${extra ? extra(s) : ""}</td></tr>`;
+    }
+    $(id).innerHTML = h + "</table>";
+    $(id).querySelectorAll("input[type=checkbox]").forEach(cb => cb.onchange = () => onToggle(cb.dataset.sid, cb.checked));
+    return;
+  }
+  let h = `<table><tr><th></th><th>Séance</th><th>Statut</th><th class="num">Durée</th><th>Échantillons par label</th>${extra ? "<th></th>" : ""}</tr>`;
+  for (const s of sessions) {
+    const on = selected.has(s.session_id);
+    const per = Object.entries(s.rows_per_label || {}).map(([k, v]) => `${esc(k)} ${v}`).join(" · ");
+    const when = (s.started_at || "").replace("T", " ").slice(0, 16);
+    h += `<tr class="${on ? "sel" : ""}"><td><input type="checkbox" data-sid="${esc(s.session_id)}" ${on ? "checked" : ""}></td>
+      <td>${esc(when)}<div class="hint" style="margin:0">${esc(s.session_id)} · ${esc(s.mode)}</div></td>
+      <td>${esc(s.status)}</td><td class="num">${s.recorded_seconds ?? "–"} s</td><td>${per}</td>${extra ? `<td>${extra(s)}</td>` : ""}</tr>`;
+  }
+  $(id).innerHTML = h + "</table>";
+  $(id).querySelectorAll("input[type=checkbox]").forEach(cb => cb.onchange = () => onToggle(cb.dataset.sid, cb.checked));
+}
+
+// ======================================================= DATASET
+function renderDataset() {
+  const info = modelInfo?.dataset;
+  if (dSelected === null && sessions.length && modelInfo) {
+    // par défaut : les séances du dataset actuel (sinon toutes)
+    const prev = new Set(info?.sessions || []);
+    dSelected = new Set(sessions.map(s => s.session_id).filter(id => prev.size ? prev.has(id) : true));
+  }
+  const sel = dSelected || new Set();
+  const key = JSON.stringify([sessions.map(s => s.session_id), [...sel]]);
+  if ($("dSessions").dataset.k !== key) {
+    $("dSessions").dataset.k = key;
+    sessionTable("dSessions", sel, (sid, on) => { on ? sel.add(sid) : sel.delete(sid); renderDataset(); });
+  }
+  const labs = labelsOf(sel);
+  $("dLabels").innerHTML = [...labs.entries()].sort().map(([k, v]) =>
+    `<span class="chip ${dExcluded.has(k) ? "off" : ""}" data-l="${esc(k)}">${esc(k)} <small>${v.reps} répét.</small></span>`).join("") || "<span class='hint'>Coche au moins une séance.</span>";
+  $("dLabels").querySelectorAll(".chip").forEach(ch => ch.onclick = () => { const l = ch.dataset.l; dExcluded.has(l) ? dExcluded.delete(l) : dExcluded.add(l); renderDataset(); });
+  const kept = [...labs.keys()].filter(k => !dExcluded.has(k));
+  const warns = [];
+  const rates = sessions.filter(s => sel.has(s.session_id)).map(s => s.measured_hz || 45.5);
+  const hz = rates.length ? rates.reduce((a, b) => a + b, 0) / rates.length : 300;
+  const mixed = rates.length > 1 && Math.max(...rates) / Math.min(...rates) - 1 > 0.25;
+  const w = +$("dWindow").value || Math.max(5, Math.round(1.1 * hz));
+  const st = +$("dStride").value || Math.max(1, Math.round(0.22 * hz));
+  $("dWindow").placeholder = `auto (${Math.max(5, Math.round(1.1 * hz))})`;
+  $("dStride").placeholder = `auto (${Math.max(1, Math.round(0.22 * hz))})`;
+  const thin = [...labs.entries()].filter(([k, v]) => !dExcluded.has(k) && (v.reps < 3 || v.rows < 6 * w));
+  if (thin.length) warns.push(`Trop peu de répétitions pour : ${thin.map(([k, v]) => `${esc(k)} (${v.reps})`).join(", ")}. Il en faut au moins 3 pour apprendre et tester une classe : décoche la séance d'essai ou exclus ces classes.`);
+  if (kept.length === 1) warns.push("Une seule classe : le MLP n'aura rien à distinguer.");
+  if (mixed) warns.push(`Séances à des fréquences différentes (${[...new Set(rates.map(r => Math.round(r)))].join(" Hz, ")} Hz) : une fenêtre ne durerait pas le même temps. Ne coche que des séances enregistrées avec le même sketch.`);
+  $("dWarn").innerHTML = warns.map(x => `<div class="warnbox">${x}</div>`).join("");
+  const running = job?.status === "running";
+  // fenêtres par répétition : la plus courte répétition des classes gardées, moins les bords retirés
+  const trimS = +$("dTrim").value || 0;
+  let repS = Infinity;
+  for (const se of sessions) if (sel.has(se.session_id)) for (const [k, v] of Object.entries(se.rows_per_label || {})) {
+    const n = (se.segments_per_label || {})[k];
+    if (n && !dExcluded.has(k)) repS = Math.min(repS, v / n / (se.measured_hz || hz));
+  }
+  const usable = isFinite(repS) ? Math.round((repS - 2 * trimS) * hz) : 0;
+  const perRep = usable >= w ? Math.floor((usable - w) / st) + 1 : 0;
+  if (isFinite(repS) && !perRep) warns.push(`Répétitions trop courtes : ${repS.toFixed(1)} s moins ${trimS} s de bords de chaque côté, il reste ${(usable / hz).toFixed(2)} s, moins que la fenêtre de ${(w / hz).toFixed(2)} s. Réduis la fenêtre ou les bords retirés.`);
+  $("dWarn").innerHTML = warns.map(x => `<div class="warnbox">${x}</div>`).join("");
+  $("dBuild").disabled = !sel.size || kept.length < 2 || running || mixed || (isFinite(repS) && !perRep);
+  $("dBuild").hidden = running && job.kind === "dataset";
+  $("dNorm").disabled = !sel.size || running;
+  $("dNorm").hidden = running && job.kind === "normalize";
+  $("dStop").hidden = !(running && (job.kind === "dataset" || job.kind === "normalize"));
+  $("dWinInfo").textContent = `≈ ${(w / hz).toFixed(2)} s par fenêtre (pas ${(st / hz).toFixed(2)} s) à ${Math.round(hz)} Hz → ${w * 6} entrées pour le MLP` +
+    (isFinite(repS) ? ` · répétitions de ${repS.toFixed(1)} s → ${perRep} fenêtre(s) par répétition.` : ".");
+
+  if (!info) { $("dSummary").innerHTML = "<div class='hint'>Pas encore de dataset.</div>"; return; }
+  let h = `<div class="kpis" style="margin-bottom:12px">
+    <div class="kpi"><div class="v small">${info.labels.length}</div><div class="l">classes</div></div>
+    <div class="kpi"><div class="v small">${sum(Object.values(info.counts.train))}</div><div class="l">fenêtres train</div></div>
+    <div class="kpi"><div class="v small">${sum(Object.values(info.counts.test))}</div><div class="l">fenêtres test</div></div>
+    <div class="kpi"><div class="v small">${info.window} × 6</div><div class="l">entrées (≈ ${info.window_seconds_approx} s, ${info.stride ? `pas ${info.stride}` : "1 par répétition"})</div></div></div>`;
+  h += `<table><tr><th>Label</th><th class="num">id</th><th class="num">Répétitions</th><th class="num">Train</th><th class="num">Test</th></tr>`;
+  for (const l of info.labels) h += `<tr><td>${esc(l)}</td><td class="num">${info.label_to_id[l]}</td><td class="num">${info.segments_per_label[l]}</td><td class="num">${info.counts.train[l] || 0}</td><td class="num">${info.counts.test[l] || 0}</td></tr>`;
+  h += "</table>";
+  const nm = info.normalization_train;
+  if (info.window_norm === "zscore") {
+    h += `<h3 style="margin:14px 0 6px">Normalisation : par répétition</h3><div class="hint">Chaque fenêtre est normalisée sur elle-même, axe par axe (z-score), à ${info.sample_rate_hz} Hz. En direct, le dashboard fait la même chose : moyenne de 3 mesures à 300 Hz, puis z-score de la fenêtre.</div>`;
+    if (info.per_person) h += `<div class="hint">Par personne (train / test) : ${Object.keys(info.per_person.train).map(p => `${esc(p)} ${info.per_person.train[p] || 0} / ${info.per_person.test[p] || 0}`).join(" · ")}</div>`;
+  } else if (nm) {
+    const ns = info.normalization_source && info.normalization_source !== "train" ? `reprise de ${esc(info.normalization_source)}, appliquée à toutes les séances` : "calculée sur le train seul";
+    h += `<h3 style="margin:14px 0 6px">Normalisation (${ns})</h3><table><tr><th>Canal</th><th class="num">Moyenne</th><th class="num">Écart-type</th></tr>`;
+    for (const ch of ["ax", "ay", "az", "gx", "gy", "gz"]) h += `<tr><td>${ch} <span class="hint" style="margin:0">${ch[0] === "a" ? "g" : "°/s"}</span></td><td class="num">${(+nm.mean[ch]).toFixed(3)}</td><td class="num">${(+nm.std[ch]).toFixed(3)}</td></tr>`;
+    h += `</table><div class="hint">Chaque valeur devient (x − moyenne) / écart-type. C'est appliqué automatiquement à l'entraînement, à l'évaluation et au test en direct ; les fichiers <code>train_norm.csv</code> et <code>test_norm.csv</code> contiennent les fenêtres déjà normalisées.</div>`;
+  }
+  const fr = Object.entries(info.frozen_rows_removed || {});
+  if (fr.length) h += `<div class="warnbox">Capteur figé, lignes retirées : ${fr.map(([k, v]) => `${esc(k)} : ${v}`).join(" · ")}</div>`;
+  h += `<div class="hint">Séances : ${(info.sessions || []).map(esc).join(", ")}<br>Fichiers : <code>data/dataset/train.csv</code> <code>test.csv</code> <code>windows_all.csv</code> <code>dataset_info.json</code></div>`;
+  $("dSummary").innerHTML = h;
+}
+
+$("dBuild").onclick = async () => {
+  const labs = labelsOf(dSelected || new Set());
+  $("dErr").textContent = "";
+  const r = await api("/api/dataset/build", {
+    sessions: [...(dSelected || [])], window: $("dWindow").value, stride: $("dStride").value, trim: $("dTrim").value,
+    test_ratio: $("dTest").value, exclude: [...dExcluded].filter(l => labs.has(l)),
+  });
+  $("dErr").textContent = r.error || "";
+  if (r.ok) { $("dLogBox").open = true; pollJob(true); }
+};
+$("dRepo").onclick = async () => {
+  $("dErr").textContent = "";
+  const r = await api("/api/dataset/repo", { test_ratio: $("dTest").value, exclude: [...dExcluded] });
+  $("dErr").textContent = r.error || "";
+  if (r.ok) { $("dLogBox").open = true; pollJob(true); }
+};
+$("dNorm").onclick = async () => {
+  const labs = labelsOf(dSelected || new Set());
+  $("dErr").textContent = "";
+  const r = await api("/api/dataset/normalize", { sessions: [...(dSelected || [])], exclude: [...dExcluded].filter(l => labs.has(l)) });
+  $("dErr").textContent = r.error || "";
+  if (r.ok) { $("dLogBox").open = true; pollJob(true); }
+};
+$("dStop").onclick = () => api("/api/job/stop", {});
+for (const id of ["dWindow", "dStride", "dTrim"]) $(id).addEventListener("input", renderDataset);
+
+// ======================================================= ENTRAÎNEMENT
+class EpochChart {
+  constructor(canvas, tip, opts) {
+    Object.assign(this, { canvas, tip, opts, hoverX: null, data: [], best: null });
+    canvas.addEventListener("mousemove", e => { this.hoverX = e.offsetX; this.draw(); });
+    canvas.addEventListener("mouseleave", () => { this.hoverX = null; tip.style.display = "none"; this.draw(); });
+  }
+  set(data, best) { this.data = data || []; this.best = best; this.draw(); }
+  draw() {
+    if (!this.canvas.clientWidth) return;
+    const [g, W, H] = fitCanvas(this.canvas), cs = css();
+    const col = [cs.getPropertyValue("--series-1").trim(), cs.getPropertyValue("--series-2").trim()];
+    const keys = this.opts.keys, names = ["train", "val"];
+    const F = this.opts.fmt || (v => v.toFixed(2));
+    const L = 48, R = 86, T = 12, B = 24, pw = W - L - R, ph = H - T - B;
+    const d = this.data.filter(p => keys.every(k => Number.isFinite(p[k])));
+    g.font = "11px system-ui, sans-serif"; g.fillStyle = cs.getPropertyValue("--text-secondary");
+    if (!d.length) { g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("Lance un entraînement pour voir les courbes", W / 2, H / 2); return; }
+    const n = Math.max(d[d.length - 1].epoch, 10);
+    let lo = this.opts.lo, hi = this.opts.hi;
+    if (lo == null) { lo = 0; hi = 0.1; for (const p of d) for (const k of keys) hi = Math.max(hi, p[k]); hi *= 1.05; }
+    const X = e => L + (e - 1) / Math.max(1, n - 1) * pw, Y = v => T + (hi - Math.min(Math.max(v, lo), hi)) / (hi - lo) * ph;
+    const step = this.opts.step || niceStep((hi - lo) / 4);
+    g.strokeStyle = cs.getPropertyValue("--grid"); g.lineWidth = 1; g.textAlign = "right"; g.textBaseline = "middle";
+    for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) {
+      const y = Math.round(Y(v)) + .5; g.beginPath(); g.moveTo(L, y); g.lineTo(L + pw, y); g.stroke();
+      g.fillText(this.opts.fmt ? F(v) : fmt(v, step), L - 6, y);
+    }
+    g.textAlign = "center"; g.textBaseline = "top";
+    const xs = niceStep(n / 5);
+    for (let e = xs; e <= n; e += xs) g.fillText(String(e), X(e), T + ph + 6);
+    g.textAlign = "left"; g.fillText("époque", L + pw + 22, T + ph + 6);
+    if (this.best) {
+      const x = Math.round(X(this.best)) + .5;
+      g.strokeStyle = cs.getPropertyValue("--axis"); g.setLineDash([4, 4]);
+      g.beginPath(); g.moveTo(x, T); g.lineTo(x, T + ph); g.stroke(); g.setLineDash([]);
+      g.textBaseline = "top"; g.fillStyle = cs.getPropertyValue("--text-secondary");
+      g.fillText("modèle gardé", x + 4, T - 10);
+    }
+    g.lineWidth = 2; g.lineJoin = "round";
+    keys.forEach((k, i) => {
+      g.strokeStyle = col[i]; g.beginPath();
+      d.forEach((p, j) => { const x = X(p.epoch), y = Y(p[k]); j ? g.lineTo(x, y) : g.moveTo(x, y); });
+      g.stroke();
+    });
+    const last = d[d.length - 1];
+    const labs = keys.map((k, i) => ({ i, y: Y(last[k]), v: last[k] })).sort((a, b) => a.y - b.y);
+    if (labs[1].y - labs[0].y < 13) labs[1].y = labs[0].y + 13;
+    g.textBaseline = "middle"; g.textAlign = "left";
+    for (const l of labs) {
+      g.fillStyle = col[l.i]; g.fillRect(L + pw + 4, l.y - 1, 6, 2);
+      g.fillStyle = cs.getPropertyValue("--text-primary"); g.fillText(`${names[l.i]} ${F(l.v)}`, L + pw + 13, l.y);
+    }
+    if (this.hoverX !== null && this.hoverX >= L && this.hoverX <= L + pw) {
+      const e = 1 + (this.hoverX - L) / pw * (n - 1);
+      const p = d.reduce((a, b) => Math.abs(b.epoch - e) < Math.abs(a.epoch - e) ? b : a, d[0]);
+      const x = Math.round(X(p.epoch)) + .5;
+      g.strokeStyle = cs.getPropertyValue("--axis"); g.lineWidth = 1; g.beginPath(); g.moveTo(x, T); g.lineTo(x, T + ph); g.stroke();
+      keys.forEach((k, i) => { g.beginPath(); g.arc(x, Y(p[k]), 4, 0, 2 * Math.PI); g.fillStyle = col[i]; g.fill(); g.lineWidth = 2; g.strokeStyle = cs.getPropertyValue("--surface-1"); g.stroke(); });
+      this.tip.innerHTML = `<div style="color:var(--text-secondary)">époque ${p.epoch}</div>` + keys.map((k, i) => `<div><span class="k" style="background:${col[i]}"></span>${names[i] === "val" ? "validation" : "train"} <b>${F(p[k])}</b></div>`).join("");
+      this.tip.style.display = "block";
+      const tw = this.tip.offsetWidth;
+      this.tip.style.left = (x + 12 + tw > W ? x - 12 - tw : x + 12) + "px"; this.tip.style.top = "8px";
+    }
+  }
+}
+const chLoss = new EpochChart($("cLoss"), $("tipLoss"), { keys: ["train_loss", "val_loss"] });
+const chAccE = new EpochChart($("cAccE"), $("tipAccE"), { keys: ["train_acc", "val_acc"], lo: 0, hi: 1, step: 0.25, fmt: v => Math.round(v * 100) + " %" });
+
+function confusionHTML(res) {
+  if (!res || !res.n) return "<div class='hint'>Aucune fenêtre évaluée.</div>";
+  const L = res.labels, C = res.confusion;
+  let h = `<table class="conf"><tr><th></th>${L.map(l => `<th class="colh" title="${esc(l)}">${esc(l)}</th>`).join("")}<th class="colh" style="text-align:left;padding-left:12px">rappel</th></tr>`;
+  L.forEach((l, i) => {
+    const row = sum(C[i]);
+    h += `<tr><th class="rowh">${esc(l)}</th>`;
+    C[i].forEach((v, j) => {
+      const p = row ? v / row : 0;
+      const bg = v ? `color-mix(in srgb, var(--series-1) ${Math.round(10 + p * 80)}%, var(--surface-2))` : "var(--surface-2)";
+      const fg = p > 0.5 ? "#fff" : "var(--text-primary)";
+      h += `<td class="cell" style="background:${bg};color:${fg}" title="vrai ${esc(l)} → prédit ${esc(L[j])} : ${v} fenêtres (${Math.round(100 * p)} % de la ligne)">${v || ""}</td>`;
+    });
+    h += `<td class="side">${pct(res.per_class[l].recall, 0)}</td></tr>`;
+  });
+  h += `<tr><th class="rowh" style="color:var(--text-secondary);font-weight:400">précision</th>${L.map(l => `<td class="side" style="text-align:center;padding:6px 0 0">${pct(res.per_class[l].precision, 0)}</td>`).join("")}<td></td></tr></table>`;
+  h += `<div class="axis-note">Lignes : vrai mouvement · colonnes : mouvement prédit · plus c'est foncé, plus la part de la ligne est grande.</div>`;
+  if (Object.keys(res.unknown_labels || {}).length) h += `<div class="warnbox">Labels inconnus du modèle, ignorés : ${Object.entries(res.unknown_labels).map(([k, v]) => `${esc(k)} (${v} fenêtres)`).join(", ")}</div>`;
+  return h;
+}
+
+function renderTrain() {
+  const info = modelInfo?.dataset, rep = modelInfo?.report;
+  const running = job?.status === "running" && job.kind === "train";
+  $("tStart").hidden = running; $("tStop").hidden = !running;
+  $("tStart").disabled = !info || job?.status === "running" || !!state?.rec;
+  $("tDataInfo").textContent = info
+    ? `Dataset : ${info.labels.length} classes (${info.labels.join(", ")}), ${sum(Object.values(info.counts.train))} fenêtres train, ${sum(Object.values(info.counts.test))} test.`
+    : "Pas encore de dataset : génère d'abord les CSV (onglet Dataset).";
+  const live = job?.kind === "train" && (running || job.status !== "done") && jobProgress.length;
+  if (live) { chLoss.set(jobProgress, null); chAccE.set(jobProgress, null); }
+  else if (rep) { chLoss.set(rep.history, rep.best_epoch); chAccE.set(rep.history, rep.best_epoch); }
+  else { chLoss.set([], null); chAccE.set([], null); }
+  if (running) {
+    const p = jobProgress[jobProgress.length - 1];
+    const best = jobProgress.reduce((a, b) => (!a || b.val_acc > a.val_acc ? b : a), null);
+    const startMsg = (job.log || []).some(l => l.startsWith("Fenêtres")) ? "préparation de la 1re époque…" : "chargement de PyTorch…";
+    $("tKpis").innerHTML = `<div class="kpi"><div class="v small"><span class="recdot"></span> ${p ? "époque " + p.epoch : "démarrage"}</div><div class="l">${p ? `entraînement en cours (max ${esc($("tEpochs").value)}, arrêt auto si plus de progrès)` : startMsg + " (≈ 20-30 s avant la 1re époque)"}</div></div>
+      <div class="kpi"><div class="v small">${best ? pct(best.val_acc) : "–"}</div><div class="l">meilleure validation${best ? ` (époque ${best.epoch})` : ""}</div></div>`;
+    $("tStale").innerHTML = "";
+    return;
+  }
+  if (!rep) { $("tKpis").innerHTML = "<div class='hint'>Pas encore de modèle entraîné.</div>"; $("tConf").innerHTML = "<div class='hint'>Disponible après un entraînement.</div>"; $("tStale").innerHTML = ""; return; }
+  const t = rep.test;
+  $("tKpis").innerHTML = `
+    <div class="kpi"><div class="v">${t ? pct(t.accuracy) : "–"}</div><div class="l">bonnes réponses sur le test<br>(${t ? t.n : 0} fenêtres jamais vues)</div></div>
+    <div class="kpi"><div class="v small">${pct(rep.best_val_acc)}</div><div class="l">validation (époque ${rep.best_epoch})</div></div>
+    <div class="kpi"><div class="v small">${rep.n_params.toLocaleString("fr-FR")}</div><div class="l">paramètres · ${Math.round(rep.n_params * 4 / 1024)} Ko</div></div>
+    <div class="kpi"><div class="v small">${esc((rep.created_at || "").replace("T", " ").slice(0, 16))}</div><div class="l">${esc(rep.arch_name || "MLP")} ${rep.params.hidden.join("-")} · dropout ${rep.params.dropout} · bruit ${rep.params.noise} · seed ${rep.params.seed}</div></div>`;
+  $("tStale").innerHTML = modelInfo.stale ? `<div class="warnbox">Le dataset a changé depuis cet entraînement (${modelInfo.stale.join(", ")}) : réentraîne pour que le modèle corresponde.</div>` : "";
+  $("tConf").innerHTML = confusionHTML(t);
+}
+
+const ARCH_UI = {
+  mlp: { label: "Couches cachées", hidden: "64, 32", hint: "La fenêtre entière aplatie passe dans des couches denses. Le plus simple à porter sur l'ESP32 (calcul en pur C, déjà décrit dans inference.py)." },
+  cnn: { label: "Filtres par convolution", hidden: "32, 64, 64", hint: "Des filtres glissent dans le temps sur les 6 canaux (noyau 7 puis 5), puis moyenne globale. Peu de paramètres, robuste au décalage du geste dans la fenêtre." },
+  gru: { label: "État caché (répéter = couches)", hidden: "64", hint: "Lit la fenêtre pas à pas (moyennée par 3 : 110 pas). Entraînement plus lent que le MLP et le CNN ; « 64, 64 » = 2 couches." },
+};
+$("tArch").addEventListener("change", () => {
+  const a = ARCH_UI[$("tArch").value];
+  $("tHiddenLabel").textContent = a.label; $("tHidden").value = a.hidden; $("tArchHint").textContent = a.hint;
+});
+$("tArchHint").textContent = ARCH_UI.mlp.hint;
+$("tStart").onclick = async () => {
+  $("tErr").textContent = "";
+  const r = await api("/api/train", {
+    arch: $("tArch").value, hidden: $("tHidden").value, dropout: $("tDropout").value, noise: $("tNoise").value, lr: $("tLr").value,
+    weight_decay: $("tWd").value, epochs: $("tEpochs").value, patience: $("tPatience").value, batch: $("tBatch").value, seed: $("tSeed").value,
+  });
+  $("tErr").textContent = r.error || "";
+  if (r.ok) pollJob(true);
+};
+$("tStop").onclick = () => api("/api/job/stop", {});
+
+// ======================================================= TEST
+function renderTestSessions() {
+  const rep = modelInfo?.report, used = new Set(rep?.dataset?.sessions || []);
+  const known = new Set(rep?.dataset?.labels || []);
+  const shares = (s) => Object.keys(s.rows_per_label || {}).some(l => known.has(l));
+  const modelHz = rep?.dataset?.sample_rate_hz || 45.5;
+  const offRate = (s) => s.measured_hz && Math.abs(s.measured_hz / modelHz - 1) > 0.25;
+  const key = JSON.stringify([sessions.map(s => s.session_id), [...xSelected], [...used], [...known], modelHz]);
+  if ($("xSessions").dataset.k !== key) {
+    $("xSessions").dataset.k = key;
+    sessionTable("xSessions", xSelected, (sid, on) => { on ? xSelected.add(sid) : xSelected.delete(sid); renderTestSessions(); },
+      s => used.has(s.session_id) ? `<span class="hint" style="margin:0" title="Cette séance a servi à entraîner le modèle : le résultat serait trop optimiste">entraînement</span>`
+        : offRate(s) ? `<span class="hint" style="margin:0" title="Séance à ${Math.round(s.measured_hz)} Hz, modèle entraîné à ${Math.round(modelHz)} Hz">autre fréquence</span>`
+        : !shares(s) ? `<span class="hint" style="margin:0" title="Aucune des classes de cette séance n'est connue du modèle">autres classes</span>`
+        : `<span style="color:var(--good);font-size:12.5px">nouvelle</span>`, true);
+  }
+  $("xEval").disabled = !xSelected.size || !rep || job?.status === "running" || !!state?.rec;
+  const leak = [...xSelected].filter(s => used.has(s));
+  $("xLeak").textContent = leak.length ? "Attention : séance(s) déjà utilisée(s) pour l'entraînement, le score sera trop optimiste." : "";
+}
+
+function renderModelBox() {
+  const rep = modelInfo?.report;
+  if (!rep) { $("xModel").innerHTML = "<div class='hint'>Pas encore de modèle : entraîne-le (onglet Entraînement).</div>"; return; }
+  $("xModel").innerHTML = `<div class="kpi"><div class="v small">${pct(rep.test?.accuracy)}</div><div class="l">sur le test de son dataset</div></div>
+    <div class="hint">${esc(rep.arch_name || "MLP")} · ${rep.n_params.toLocaleString("fr-FR")} paramètres<br>Entraîné le ${esc((rep.created_at || "").replace("T", " ").slice(0, 16))}<br>Classes : ${rep.dataset.labels.map(esc).join(", ")}<br>Fenêtre : ${rep.dataset.window} échantillons</div>
+    ${modelInfo.stale ? `<div class="warnbox">Le dataset a changé depuis (${modelInfo.stale.join(", ")}).</div>` : ""}`;
+}
+
+function renderEval() {
+  const ev = modelInfo?.eval;
+  const running = job?.status === "running" && job.kind === "eval";
+  $("xEval").hidden = running; $("xStop").hidden = !running;
+  if (running) { $("xResult").innerHTML = "<div class='hint'><span class='recdot'></span> Évaluation en cours…</div>"; return; }
+  if (!ev) { $("xResult").innerHTML = "<div class='hint'>Lance une évaluation à gauche.</div>"; return; }
+  let h = `<div class="kpis"><div class="kpi"><div class="v">${pct(ev.accuracy)}</div><div class="l">bonnes réponses sur ${ev.n} fenêtres</div></div>
+    <div class="kpi"><div class="v small">${ev.sessions.length}</div><div class="l">séance(s) : ${ev.sessions.map(esc).join(", ")}</div></div></div>`;
+  if (ev.leaked_sessions?.length) h += `<div class="warnbox err">Séance(s) déjà utilisée(s) pour l'entraînement : ${ev.leaked_sessions.map(esc).join(", ")}. Le score est trop optimiste.</div>`;
+  h += confusionHTML(ev);
+  h += `<h2 style="margin-top:18px">Par répétition</h2><table><tr><th>Séance</th><th class="num">Segment</th><th>Vrai</th><th class="num">Bonnes</th><th>Prédictions</th></tr>`;
+  for (const s of ev.segments) h += `<tr><td>${esc(s.session_id)}</td><td class="num">${esc(s.segment_id)}</td><td>${esc(s.label)}</td><td class="num">${pct(s.accuracy, 0)}</td><td>${Object.entries(s.predicted).map(([k, v]) => `${esc(k)} ${v}`).join(" · ")}</td></tr>`;
+  $("xResult").innerHTML = h + "</table>";
+}
+
+$("xEval").onclick = async () => {
+  $("xErr").textContent = "";
+  const r = await api("/api/eval", { sessions: [...xSelected] });
+  if (r.error) $("xErr").textContent = r.error;
+  if (r.ok) pollJob(true);
+};
+$("xStop").onclick = () => api("/api/job/stop", {});
+
+// test en direct
+$("lStart").onclick = async () => { const r = await api("/api/live/start", {}); $("lErr").textContent = r.error || ""; };
+$("lStop").onclick = () => api("/api/live/stop", {});
+$("lSim").onchange = () => api("/api/sim/label", { label: $("lSim").value });
+
+function renderEsp(s) {
+  const E = s.esp;
+  if (!E) {
+    $("eTop").textContent = "–"; $("eTop").className = "big pause"; $("eConf").textContent = ""; $("eHist").textContent = "";
+    $("eHint").hidden = false;
+    return;
+  }
+  $("eHint").hidden = true;
+  $("eTop").textContent = E.label; $("eTop").className = "big"; $("eConf").textContent = pct(E.conf, 0);
+  const h = (E.history || []).slice(0, -1).reverse().slice(0, 6);
+  $("eHist").textContent = h.length ? "Avant : " + h.map(x => `${x.label} (il y a ${x.ago} s)`).join(" · ") : "";
+}
+
+function renderLive(s) {
+  const L = s.live, on = !!L;
+  $("lStart").hidden = on; $("lStop").hidden = !on;
+  $("lStart").disabled = !modelInfo?.report;
+  const sim = s.conn.port === "SIMULATION";
+  $("lSimBox").hidden = !(on && sim);
+  if (on && sim && L.labels && $("lSim").dataset.k !== L.labels.join("|")) {
+    $("lSim").dataset.k = L.labels.join("|");
+    $("lSim").innerHTML = `<option value="">immobile</option>` + L.labels.map(l => `<option>${esc(l)}</option>`).join("");
+  }
+  const hint = { no_model: "Pas encore de modèle.", loading: "Chargement de PyTorch pour ce modèle CNN / GRU (10 à 20 s, une seule fois)…",
+    load_error: `Impossible de charger le modèle : ${L?.error || "erreur inconnue"}`, not_streaming: "Connecte le capteur (onglet Acquisition).", frozen: "Capteur figé : vérifie les fils SDA/SCL.", waiting: "Remplissage de la fenêtre…",
+    rate_mismatch: `Le capteur envoie ${Math.round(L?.hz || 0)} Hz mais ce modèle a été entraîné à ${Math.round(L?.model_hz || 0)} Hz : réentraîne-le sur des séances à ${Math.round(L?.hz || 0)} Hz.` };
+  $("lHint").textContent = !on ? (s.conn.state === "streaming" ? "Le modèle prédit en continu sur la dernière fenêtre du capteur." : "Connecte d'abord le capteur (onglet Acquisition).") : (hint[L.status] || "Fais un mouvement : prédiction moyennée sur les 5 dernières fenêtres.");
+  if (!on || L.status !== "ok") {
+    $("lTop").textContent = on ? "…" : "–"; $("lTop").className = "big pause"; $("lConf").textContent = "";
+    if (!on) { $("lBars").innerHTML = ""; $("lBars").dataset.k = ""; }
+    $("lNote").textContent = "";
+    return;
+  }
+  $("lTop").textContent = L.top; $("lTop").className = "big"; $("lConf").textContent = pct(L.confidence, 0);
+  if ($("lBars").dataset.k !== L.labels.join("|")) {
+    $("lBars").dataset.k = L.labels.join("|");
+    $("lBars").innerHTML = L.labels.map((l, i) => `<div class="name" id="lbn${i}">${esc(l)}</div><div class="track"><div class="fill" id="lbf${i}"></div></div><div class="val" id="lbv${i}"></div>`).join("");
+  }
+  L.labels.forEach((l, i) => {
+    $("lbf" + i).style.width = (100 * L.smooth[i]) + "%";
+    $("lbv" + i).textContent = Math.round(100 * L.smooth[i]) + " %";
+    $("lbn" + i).className = "name" + (l === L.top ? " top" : "");
+  });
+  const noRest = !L.labels.some(l => /repos|rest|immobile/.test(l));
+  $("lNote").textContent = (noRest ? "Ce modèle n'a pas de classe « repos » : capteur immobile, il choisit quand même un des mouvements. " : "") + `Une fenêtre = ${L.window} échantillons (≈ ${(L.window / (s.conn.hz || 45.5)).toFixed(1)} s).`;
+}
+
+// ======================================================= tâches / modèle
+async function loadModel() {
+  modelInfo = await api("/api/model");
+  renderDataset(); renderTrain(); renderTestSessions(); renderModelBox(); renderEval();
+}
+
+let jobTimer = null;
+async function pollJob(force) {
+  clearTimeout(jobTimer);
+  const j = await api("/api/job?since=" + (force ? 0 : jobProgress.length));
+  if (force) jobProgress = [];
+  job = j;
+  if (j) {
+    jobProgress = jobProgress.concat(j.progress || []);
+    const logEl = { dataset: "dLog", normalize: "dLog", train: "tLog", eval: "xLog" }[j.kind];
+    if (logEl) { const el = $(logEl); el.textContent = j.log.join("\n"); el.scrollTop = el.scrollHeight; }
+    $("jobPill").hidden = j.status !== "running";
+    $("jobPillText").textContent = { dataset: "Génération des CSV…", normalize: "Normalisation…", train: "Entraînement…", eval: "Évaluation…" }[j.kind];
+    if (j.status !== "running" && lastJobStatus === "running") {
+      const errEl = { dataset: $("dErr"), normalize: $("dErr"), train: $("tErr"), eval: $("xErr") }[j.kind];
+      if (j.status === "error") errEl.textContent = j.log.filter(l => l.trim() && !/^(\$ |Chargement de PyTorch|\(code de sortie)/.test(l)).slice(-3).join("\n") || "Erreur (voir le journal).";
+      else if (j.status === "stopped") errEl.textContent = "Arrêté.";
+      lastJobStatus = j.status;
+      await loadModel(); await loadSessions();
+    }
+    lastJobStatus = j.status;
+  }
+  renderTrain(); renderEval(); renderDataset(); renderTestSessions();
+  if (j && j.status === "running") jobTimer = setTimeout(() => pollJob(false), 400);
+}
+
+// ======================================================= boucle principale
+let wasRecording = false, clockOffset = 0;
+async function poll() {
+  try {
+    const s = await api("/api/state?since=" + lastIdx);
+    state = s;
+    for (const d of s.samples) samples.push(d);
+    if (s.samples.length) lastIdx = s.samples[s.samples.length - 1][0];
+    if (samples.length && samples[0][1] < s.now - WINDOW_S - 2) samples = samples.filter(d => d[1] >= s.now - WINDOW_S - 1);
+    clockOffset = s.now - performance.now() / 1000;
+    renderAcq(s);
+    renderEsp(s);
+    renderLive(s);
+    if (wasRecording !== !!s.rec) { loadSessions(); renderTrain(); renderTestSessions(); }
+    wasRecording = !!s.rec;
+    if (s.job?.status === "running" && lastJobStatus !== "running") pollJob(true);
+  } catch (e) {
+    $("connText").textContent = "Serveur Python arrêté ?";
+    $("connDot").className = "dot err";
+  }
+  setTimeout(poll, 100);
+}
+
+function frame() {
+  if (currentTab === "acq") {
+    const tNow = performance.now() / 1000 + clockOffset;
+    cAcc.draw(samples, tNow); cGyr.draw(samples, tNow);
+  }
+  requestAnimationFrame(frame);
+}
+window.addEventListener("resize", () => { chLoss.draw(); chAccE.draw(); });
+
+// ---------- actions acquisition
+$("refreshPorts").onclick = loadPorts;
+$("connectBtn").onclick = async () => {
+  const r = await api("/api/connect", { port: $("port").value, baud: +$("baud").value, reset: $("resetOnConnect").checked });
+  $("connErr").textContent = r.error || "";
+  samples = [];
+};
+$("disconnectBtn").onclick = () => api("/api/disconnect", {});
+$("resetBtn").onclick = () => api("/api/reset", {});
+$("guidedStart").onclick = async () => {
+  unlockAudio();
+  const r = await api("/api/guided/start", {
+    movements: movements(), segment_seconds: +$("segSec").value, repetitions: +$("reps").value,
+    pause_seconds: +$("pauseSec").value, countdown_seconds: +$("countSec").value,
+  });
+  $("recErr").textContent = r.error || "";
+};
+function toggleGuidedPause() { api(state?.guided?.paused ? "/api/guided/resume" : "/api/guided/pause", {}); }
+$("guidedPause").onclick = toggleGuidedPause;
+document.addEventListener("keydown", e => {
+  if (e.code !== "Space" || state?.rec?.mode !== "guided" || /INPUT|TEXTAREA|SELECT|BUTTON/.test(e.target.tagName)) return;
+  e.preventDefault(); toggleGuidedPause();
+});
+$("stopBtn").onclick = () => { if (confirm("Arrêter la séance ? Les données déjà enregistrées sont gardées.")) api("/api/stop", { status: "arretee" }); };
+$("manualStop").onclick = () => api("/api/stop", { status: "terminee" });
+for (const id of ["movements", "segSec", "reps", "pauseSec", "countSec"]) $(id).addEventListener("input", updateTotals);
+
+loadPorts(); updateTotals(); poll(); requestAnimationFrame(frame);
+loadModel().then(loadSessions).then(() => pollJob(true));
+</script>
+</body>
+</html>

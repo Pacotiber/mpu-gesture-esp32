@@ -1,0 +1,155 @@
+// Acquisition MPU6050 à 300 Hz (comme sketchrecupdata.ino) + reconnaissance des gestes sur l'ESP32.
+//
+// Cœur 1 (loop) : une mesure toutes les 3333 µs, envoyée sur le port série au même format qu'avant
+//   (ax:..,ay:..,...), donc le dashboard continue de marcher. Chaque groupe de 3 mesures est moyenné
+//   (300 Hz -> 100 Hz) et rangé dans un tampon circulaire de 200 échantillons (2 s).
+// Cœur 0 (tâche "gru") : toutes les 200 ms, le GRU quantifié (gru_model.h, généré par export_esp32.py)
+//   classe les 2 dernières secondes et écrit une ligne "pred:<classe>,conf:<probabilité>".
+//
+// Au démarrage, un auto-test recalcule une fenêtre connue et compare aux probabilités attendues (selftest.h).
+#include <Wire.h>
+
+#include "gru_infer.h"
+#include "selftest.h"
+
+const int IMU = 0x68;
+const unsigned long PERIODE_US = 3333;  // 300 mesures par seconde
+const int PAS_PREDICTION = 20;          // une prédiction tous les 20 échantillons à 100 Hz = 200 ms
+const int LISSAGE = 3;                  // moyenne des 3 dernières prédictions affichées
+
+unsigned long prochaine = 0;
+int16_t ax, ay, az, gx, gy, gz;
+float biaisX = 0, biaisY = 0, biaisZ = 0;
+
+// tampon 100 Hz partagé entre les deux cœurs
+float anneau[GRU_WINDOW][6];
+volatile int ecriture = 0;      // prochaine case à écrire
+volatile long total100 = 0;     // nb d'échantillons 100 Hz depuis le démarrage
+portMUX_TYPE verrou = portMUX_INITIALIZER_UNLOCKED;
+TaskHandle_t tacheGru = nullptr;
+
+float somme3[6] = {0};
+int n3 = 0;
+
+int16_t lire16() {
+  byte haut = Wire.read();
+  byte bas = Wire.read();
+  return (haut << 8) | bas;
+}
+
+void lireCapteur() {
+  Wire.beginTransmission(IMU);
+  Wire.write(0x3B);
+  Wire.endTransmission(false);
+  Wire.requestFrom(IMU, 14);
+  ax = lire16();
+  ay = lire16();
+  az = lire16();
+  lire16();  // température
+  gx = lire16();
+  gy = lire16();
+  gz = lire16();
+}
+
+void calibrer() {
+  long sx = 0, sy = 0, sz = 0;
+  for (int i = 0; i < 500; i++) {
+    lireCapteur();
+    sx += gx;
+    sy += gy;
+    sz += gz;
+    delay(2);
+  }
+  biaisX = sx / 500.0;
+  biaisY = sy / 500.0;
+  biaisZ = sz / 500.0;
+}
+
+void autoTest() {
+  static float w[GRU_WINDOW][6];
+  float p[GRU_CLASSES];
+  memcpy(w, SELFTEST_WINDOW, sizeof(w));
+  unsigned long t0 = micros();
+  gru_predict(w, p);
+  unsigned long dt = micros() - t0;
+  float ecart = 0;
+  for (int k = 0; k < GRU_CLASSES; k++) ecart = fmaxf(ecart, fabsf(p[k] - SELFTEST_PROBS[k]));
+  Serial.printf("Auto-test GRU : %s (ecart max %.1e, %s attendu), inference en %lu ms\n",
+                ecart < 1e-3f ? "OK" : "ECHEC", ecart, GRU_LABELS[SELFTEST_LABEL], dt / 1000);
+}
+
+// Cœur 0 : classe les 2 dernières secondes à chaque réveil
+void boucleGru(void *) {
+  static float w[GRU_WINDOW][6];
+  float p[GRU_CLASSES], hist[LISSAGE][GRU_CLASSES];
+  int nh = 0;
+  for (;;) {
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    if (total100 < GRU_WINDOW) continue;
+    portENTER_CRITICAL(&verrou);
+    int debut = ecriture;  // la case la plus ancienne
+    for (int i = 0; i < GRU_WINDOW; i++) memcpy(w[i], anneau[(debut + i) % GRU_WINDOW], sizeof(w[i]));
+    portEXIT_CRITICAL(&verrou);
+
+    gru_predict(w, p);
+    memcpy(hist[nh % LISSAGE], p, sizeof(p));
+    nh++;
+    int n = nh < LISSAGE ? nh : LISSAGE, best = 0;
+    float moy[GRU_CLASSES];
+    for (int k = 0; k < GRU_CLASSES; k++) {
+      moy[k] = 0;
+      for (int j = 0; j < n; j++) moy[k] += hist[j][k] / n;
+      if (moy[k] > moy[best]) best = k;
+    }
+    Serial.printf("pred:%s,conf:%.2f\n", GRU_LABELS[best], moy[best]);
+  }
+}
+
+void setup() {
+  Serial.begin(921600);
+  delay(1000);
+  Wire.begin(21, 22);
+  Wire.setClock(400000);
+
+  Wire.beginTransmission(IMU);  // réveil du capteur
+  Wire.write(0x6B);
+  Wire.write(0);
+  Wire.endTransmission();
+  Wire.beginTransmission(IMU);  // filtre passe-bas ~95 Hz
+  Wire.write(0x1A);
+  Wire.write(2);
+  Wire.endTransmission();
+  delay(100);
+
+  autoTest();
+  Serial.println("Calibration en cours, ne bouge pas le capteur");
+  calibrer();
+  Serial.println("Calibration terminee");
+
+  xTaskCreatePinnedToCore(boucleGru, "gru", 8192, nullptr, 1, &tacheGru, 0);
+  prochaine = micros();
+}
+
+void loop() {
+  while ((long)(micros() - prochaine) < 0) {}
+  prochaine += PERIODE_US;
+  if ((long)(micros() - prochaine) > (long)PERIODE_US) prochaine = micros();
+
+  lireCapteur();
+  float v[6] = {ax / 16384.0f, ay / 16384.0f, az / 16384.0f,
+                (gx - biaisX) / 131.0f, (gy - biaisY) / 131.0f, (gz - biaisZ) / 131.0f};
+  Serial.printf("ax:%.2f,ay:%.2f,az:%.2f,gx:%.2f,gy:%.2f,gz:%.2f\n", v[0], v[1], v[2], v[3], v[4], v[5]);
+
+  // 300 Hz -> 100 Hz : moyenne de 3 mesures
+  for (int c = 0; c < 6; c++) somme3[c] += v[c];
+  if (++n3 == 3) {
+    portENTER_CRITICAL(&verrou);
+    for (int c = 0; c < 6; c++) anneau[ecriture][c] = somme3[c] / 3.0f;
+    ecriture = (ecriture + 1) % GRU_WINDOW;
+    total100++;
+    portEXIT_CRITICAL(&verrou);
+    for (int c = 0; c < 6; c++) somme3[c] = 0;
+    n3 = 0;
+    if (total100 % PAS_PREDICTION == 0 && tacheGru) xTaskNotifyGive(tacheGru);
+  }
+}
