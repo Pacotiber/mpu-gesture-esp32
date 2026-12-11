@@ -3,14 +3,14 @@
 Un ESP32 relié à un MPU6050 (accéléromètre + gyroscope) reconnaît 6 gestes, seul, sans PC :
 **bruit** (pas de geste), **cercle**, **eclair**, **expe**, **huit** et **triangle**.
 
-Le modèle embarqué est un **GRU** de 14 214 paramètres, entraîné sur les données de 7 personnes. Trois architectures ont été comparées (voir le [benchmark](#benchmark--mlp-cnn-1d-et-gru)) : le CNN 1D obtient la meilleure précision, le GRU est le plus petit.
+Le modèle utilisé sur l'ESP32 est un **CNN 1D** de 32 614 paramètres, quantifié en int8 et entraîné sur les données de 7 personnes. C'est le meilleur des trois modèles comparés (voir le [benchmark](#benchmark--mlp-cnn-1d-et-gru)).
 
 | | Précision sur le test (1175 répétitions) |
 |---|---|
-| GRU en float32 (PC) | **91,6 %** |
-| GRU quantifié en int8 (ESP32) | **91,7 %** |
+| CNN 1D en float32 (PC) | **93,8 %** |
+| CNN 1D quantifié en int8 (ESP32) | **93,7 %** |
 
-Sur l'ESP32, une prédiction prend 53 ms. Les poids int8 occupent 16,5 Ko.
+Les poids int8 occupent 33 Ko, contre 127 Ko en float32.
 
 ## Dataset
 
@@ -40,8 +40,8 @@ Les trois architectures de `nets.py` ont été entraînées sur **le même datas
 | Modèle | Paramètres | Taille float32 | Test (1175 répétitions) | Meilleure validation |
 |---|---|---|---|---|
 | MLP 64 → 32 (fenêtre aplatie) | 79 142 | 309 Ko | 80,4 % | 84,6 % |
-| **CNN 1D** 32 → 64 → 64 (200 pas) | 32 614 | 127 Ko | **93,8 %** | 97,4 % |
-| GRU 64 (66 pas), **embarqué** | **14 214** | **56 Ko** | 91,6 % | 97,1 % |
+| **CNN 1D** 32 → 64 → 64 (200 pas), **embarqué** | 32 614 | 127 Ko | **93,8 %** | 97,4 % |
+| GRU 64 (66 pas) | **14 214** | **56 Ko** | 91,6 % | 97,1 % |
 
 Rappel par classe (part des répétitions de la classe bien reconnues) :
 
@@ -56,43 +56,52 @@ Précision de la classe bruit (part des « bruit » prédits qui en sont vraimen
 **Ce qu'on en retient :**
 
 - **Les deux réseaux qui tiennent compte du temps battent nettement le MLP** (+11 à +13 points). Un geste est une suite de mouvements : le CNN y cherche des motifs courts, où qu'ils tombent dans la fenêtre, et le GRU lit la fenêtre pas à pas en gardant une mémoire. Le MLP voit les 1200 valeurs d'un coup, sans notion d'ordre. Un geste décalé de 0,3 s arrive donc sur d'autres entrées, et il apprend surtout par cœur.
-- **Le CNN 1D est le plus précis** : 93,8 % contre 91,6 % pour le GRU, soit environ 26 répétitions de plus bien classées sur 1175. Il distingue surtout mieux le bruit d'un vrai geste. L'écart vient d'un seul entraînement (seed 0) : il faudrait plusieurs seeds pour savoir s'il est stable.
-- **Le GRU est 2,3 fois plus petit** (14 214 paramètres). C'est lui qui tourne sur l'ESP32 : 16,5 Ko en int8, 53 ms par prédiction. `export_esp32.py` ne sait exporter que le GRU pour l'instant : porter le CNN demanderait un code C de convolution.
+- **Le CNN 1D est le plus précis, c'est donc lui qu'on utilise sur l'ESP32** : 93,8 % contre 91,6 % pour le GRU, soit environ 26 répétitions de plus bien classées sur 1175. Il distingue surtout bien mieux le bruit d'un vrai geste (92 % de précision sur bruit, contre 75 %), ce qui compte en continu, où la carte voit surtout du bruit entre deux gestes. L'écart vient d'un seul entraînement (seed 0) : il faudrait plusieurs seeds pour savoir s'il est stable.
+- **Il tient largement sur l'ESP32** : 33 Ko de poids en int8, et environ 50 Ko de RAM pour les calculs intermédiaires (l'ESP32 en a 320 Ko).
+- **Le GRU reste disponible** comme alternative plus petite (14 214 paramètres, 16,5 Ko en int8, 53 ms par prédiction mesurées sur la carte), dans `esp32_gru/`.
 
-Les modèles sont dans `models/` : le GRU (`mlp.pt`, le modèle actif) et le CNN 1D (`models/cnn/`).
+Les modèles sont dans `models/` : le CNN 1D (`mlp.pt`, le modèle actif) et le GRU (`models/gru/`).
 
 ### Quantification
 
 `export_esp32.py` quantifie les poids en **int8, avec une échelle par ligne** (w ≈ q × échelle). Les biais et les calculs restent en float.
 
-- La précision ne baisse pas : 91,6 % en float, 91,7 % en int8. Les deux donnent la même prédiction sur 99,8 % du test.
-- Le modèle passe de 55,5 Ko à 16,5 Ko.
-- Le code C d'inférence (`esp32_gru/gru_infer.h`) est compilé avec gcc sur le PC et comparé au Python sur les 1175 fenêtres de test : mêmes prédictions, écart maximal de 8·10⁻⁵ sur les probabilités.
+Pour une convolution, chaque filtre a sa propre échelle.
+
+| | Float32 | Int8 | Même prédiction | Taille float32 → int8 | Écart max C / Python (1175 fenêtres) |
+|---|---|---|---|---|---|
+| **CNN 1D** | 93,8 % | **93,7 %** | 99,9 % | 127,4 → 33,0 Ko | 4·10⁻⁵ |
+| GRU | 91,6 % | 91,7 % | 99,8 % | 55,5 → 16,5 Ko | 8·10⁻⁵ |
+
+La quantification ne coûte presque rien en précision. Le code C d'inférence (`esp32_cnn/cnn_infer.h`, `esp32_gru/gru_infer.h`) est compilé avec gcc sur le PC et comparé au Python sur tout le test : il donne les mêmes prédictions sur les 1175 fenêtres.
 
 ### Limites
 
-- Avec le GRU, **bruit** est la classe la moins nette : 75 % de précision, c'est-à-dire que 25 % des répétitions prédites « bruit » sont en réalité un autre geste. Le z-score par répétition efface l'amplitude, donc un petit mouvement parasite ressemble à un vrai geste après normalisation.
+- Le z-score par répétition efface l'amplitude : un petit mouvement parasite ressemble à un vrai geste après normalisation. Le CNN s'en sort bien (88 % de rappel sur bruit), le GRU moins (75 % de précision sur bruit).
+- Le temps d'une prédiction du CNN sur l'ESP32 n'est pas encore mesuré : l'auto-test l'affiche au démarrage. Le sketch prédit toutes les 200 ms ; si l'inférence est plus longue, les prédictions sont simplement plus espacées, sans gêner la mesure à 300 Hz qui tourne sur l'autre cœur.
 - Toutes les mesures viennent de répétitions découpées à la main. En continu, une fenêtre peut tomber à cheval sur deux gestes.
 
 ## Sur l'ESP32
 
-Le sketch `esp32_gru/esp32_gru.ino` fait deux choses en parallèle :
+Le sketch `esp32_cnn/esp32_cnn.ino` fait deux choses en parallèle :
 
 - **Cœur 1** : il lit le MPU6050 à 300 Hz et envoie chaque mesure sur le port série, au même format qu'avant (`ax:..,ay:..,az:..,gx:..,gy:..,gz:..`, à 921600 bauds). Les mesures sont moyennées par 3 (300 → 100 Hz) dans un tampon de 2 s.
-- **Cœur 0** : toutes les 200 ms, il classe les 2 dernières secondes avec le GRU quantifié et écrit une ligne comme `pred:huit,conf:0.97`. Le résultat est moyenné sur les 3 dernières prédictions.
+- **Cœur 0** : toutes les 200 ms, il classe les 2 dernières secondes avec le CNN 1D quantifié et écrit une ligne comme `pred:huit,conf:0.97`. Le résultat est moyenné sur les 3 dernières prédictions.
 
-Au démarrage, un auto-test recalcule une fenêtre connue et compare aux probabilités attendues. Il affiche par exemple :
-`Auto-test GRU : OK (ecart max 1.2e-07, bruit attendu), inference en 53 ms`.
+Au démarrage, un auto-test recalcule une fenêtre connue, la compare aux probabilités attendues et affiche le temps d'une prédiction, par exemple :
+`Auto-test CNN : OK (ecart max ..., bruit attendu), inference en ... ms`.
+
+`esp32_gru/esp32_gru.ino` est le même sketch avec le GRU.
 
 Câblage : SDA sur GPIO 21, SCL sur GPIO 22. Le capteur est réglé à ±2 g et ±250 °/s, avec un filtre passe-bas à environ 95 Hz.
 
 Pour mettre un nouveau modèle sur la carte :
 
 ```
-uv run python MLP.py --data data/dataset --arch gru --hidden 64 --pool 3 --dropout 0.5 --noise 0.3 --seed 0
-uv run python export_esp32.py            # écrit esp32_gru/gru_model.h et selftest.h (--check-c : compare le C au Python)
-arduino-cli compile --fqbn esp32:esp32:esp32 esp32_gru
-arduino-cli upload -p COM6 --fqbn esp32:esp32:esp32 esp32_gru
+uv run python MLP.py --data data/dataset --arch cnn --hidden 32 64 64 --dropout 0.5 --noise 0.3 --seed 0
+uv run python export_esp32.py            # écrit esp32_cnn/cnn_model.h et selftest.h (--check-c : compare le C au Python)
+arduino-cli compile --fqbn esp32:esp32:esp32 esp32_cnn
+arduino-cli upload -p COM6 --fqbn esp32:esp32:esp32 esp32_cnn
 ```
 
 ## Dashboard
@@ -123,22 +132,23 @@ Avant de connecter, ferme le Moniteur série de l'IDE Arduino : un seul programm
 | `acquisition/import_json.py` | Import d'un dataset JSON (`imu-axis-zscore-300hz-v1`) comme une séance |
 | `acquisition/normalize_sessions.py` | Copie normalisée (z-score par canal) de séances |
 | `MLP.py` | Entraînement : `--arch mlp\|cnn\|gru`, `--eval-only` pour évaluer un modèle existant |
-| `export_esp32.py` | Quantification int8 et export du GRU pour l'ESP32 |
+| `export_esp32.py` | Quantification int8 et export du CNN 1D ou du GRU pour l'ESP32 (`--model`, `--check-c`) |
 
 ## Structure
 
 ```
 acquisition/          dashboard (serveur + page), création des datasets, inférence Python
-esp32_gru/            sketch ESP32 avec le GRU quantifié (gru_model.h et selftest.h sont générés)
+esp32_cnn/            sketch ESP32 avec le CNN 1D quantifié, le modèle utilisé (cnn_model.h et selftest.h sont générés)
+esp32_gru/            le même sketch avec le GRU quantifié
 sketchrecupdata/      sketch d'acquisition seul, à 300 Hz
 sketch_original_45Hz/ premier sketch, à 45 Hz
-models/               GRU entraîné (mlp.pt, poids en JSON, rapport) ; models/cnn/ : le CNN 1D du benchmark
+models/               CNN 1D entraîné (mlp.pt, poids en JSON, rapport) ; models/gru/ : le GRU
 nets.py               les trois architectures (MLP, CNN 1D, GRU)
 MLP.py                entraînement et évaluation
 export_esp32.py       quantification et export vers l'ESP32
 ```
 
-`models/mlp.pt` porte ce nom pour toutes les architectures : c'est ici le GRU.
+`models/mlp.pt` porte ce nom pour toutes les architectures : c'est ici le CNN 1D.
 
 ## Installation
 

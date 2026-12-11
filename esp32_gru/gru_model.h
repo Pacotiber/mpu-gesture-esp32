@@ -1,5 +1,5 @@
 // Généré par export_esp32.py : GRU quantifié en int8 (poids), à ne pas modifier à la main.
-// Modèle : mlp.pt, créé le 2026-12-11T17:37:57, test float 91.6%, int8 91.7%
+// Modèle : models/gru/mlp.pt, créé le 2026-12-11T17:37:57, test float 91.6%, int8 91.7%
 #pragma once
 #include <stdint.h>
 
