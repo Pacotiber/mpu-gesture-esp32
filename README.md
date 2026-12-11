@@ -3,7 +3,7 @@
 Un ESP32 relié à un MPU6050 (accéléromètre + gyroscope) reconnaît 6 gestes, seul, sans PC :
 **bruit** (pas de geste), **cercle**, **eclair**, **expe**, **huit** et **triangle**.
 
-Le modèle retenu est un **GRU** de 14 214 paramètres, entraîné sur les données de 7 personnes.
+Le modèle embarqué est un **GRU** de 14 214 paramètres, entraîné sur les données de 7 personnes. Trois architectures ont été comparées (voir le [benchmark](#benchmark--mlp-cnn-1d-et-gru)) : le CNN 1D obtient la meilleure précision, le GRU est le plus petit.
 
 | | Précision sur le test (1175 répétitions) |
 |---|---|
@@ -33,30 +33,33 @@ uv run python acquisition/make_repo_dataset.py
 
 Résultat : 4877 répétitions d'entraînement (dont 688 mises de côté pour la validation) et 1175 de test.
 
-## Choix du modèle : pourquoi un GRU
+## Benchmark : MLP, CNN 1D et GRU
 
-Deux architectures ont été comparées, sur **le même dataset, le même split et les mêmes réglages** : AdamW (lr 0,001, weight decay 0,01), dropout 0,5, bruit d'augmentation 0,3, batch 32, seed 0. L'arrêt est automatique après 60 époques sans progrès en validation.
+Les trois architectures de `nets.py` ont été entraînées sur **le même dataset, le même split et les mêmes réglages** : AdamW (lr 0,001, weight decay 0,01), dropout 0,5, bruit d'augmentation 0,3, batch 32, seed 0. L'arrêt est automatique après 60 époques sans progrès en validation.
 
-| Modèle | Paramètres | Test | Meilleure validation |
-|---|---|---|---|
-| MLP 64 → 32 (fenêtre aplatie) | 79 142 | 80,4 % | 84,6 % |
-| **GRU 64** (66 pas de temps) | **14 214** | **91,6 %** | **97,1 %** |
+| Modèle | Paramètres | Taille float32 | Test (1175 répétitions) | Meilleure validation |
+|---|---|---|---|---|
+| MLP 64 → 32 (fenêtre aplatie) | 79 142 | 309 Ko | 80,4 % | 84,6 % |
+| **CNN 1D** 32 → 64 → 64 (200 pas) | 32 614 | 127 Ko | **93,8 %** | 97,4 % |
+| GRU 64 (66 pas), **embarqué** | **14 214** | **56 Ko** | 91,6 % | 97,1 % |
 
 Rappel par classe (part des répétitions de la classe bien reconnues) :
 
 | | bruit | cercle | eclair | expe | huit | triangle |
 |---|---|---|---|---|---|---|
 | MLP | 77 % | 77 % | 88 % | 78 % | 78 % | 83 % |
+| CNN 1D | 88 % | 94 % | 94 % | 91 % | 95 % | 97 % |
 | GRU | 80 % | 94 % | 95 % | 86 % | 95 % | 93 % |
 
-Le GRU est meilleur sur toutes les classes, avec 5,5 fois moins de paramètres. La forme du problème explique cet écart :
+Précision de la classe bruit (part des « bruit » prédits qui en sont vraiment) : MLP 39 %, CNN 1D 92 %, GRU 75 %.
 
-- **Un geste est une suite de mouvements dans le temps.** Le GRU lit la fenêtre pas à pas et garde en mémoire ce qu'il a déjà vu. Il distingue donc un huit d'un cercle par l'enchaînement des virages. Le MLP voit les 1200 valeurs d'un coup, sans notion d'ordre.
-- **Il tolère les décalages.** Quand un geste commence 0,3 s plus tôt ou va un peu plus vite, chaque valeur arrive sur une autre entrée du MLP, qui doit réapprendre chaque cas. Le GRU applique les mêmes poids à chaque pas : le décalage ne change presque rien pour lui.
-- **Il généralise mieux entre personnes.** Avec 7 personnes qui font les gestes chacune à leur façon, le MLP apprend surtout par cœur : 84,6 % en validation, mais 80,4 % sur le test. Le GRU reste à 91,6 % sur le test.
-- **Il est petit, donc il tient facilement sur l'ESP32.** Ses 14 214 poids en int8 font 16,5 Ko, et le calcul est le même petit produit matrice-vecteur répété 66 fois.
+**Ce qu'on en retient :**
 
-Un CNN 1D est aussi disponible (`--arch cnn`), mais il n'a pas été entraîné sur ce dataset à 7 personnes : il ne fait pas partie de la comparaison.
+- **Les deux réseaux qui tiennent compte du temps battent nettement le MLP** (+11 à +13 points). Un geste est une suite de mouvements : le CNN y cherche des motifs courts, où qu'ils tombent dans la fenêtre, et le GRU lit la fenêtre pas à pas en gardant une mémoire. Le MLP voit les 1200 valeurs d'un coup, sans notion d'ordre. Un geste décalé de 0,3 s arrive donc sur d'autres entrées, et il apprend surtout par cœur.
+- **Le CNN 1D est le plus précis** : 93,8 % contre 91,6 % pour le GRU, soit environ 26 répétitions de plus bien classées sur 1175. Il distingue surtout mieux le bruit d'un vrai geste. L'écart vient d'un seul entraînement (seed 0) : il faudrait plusieurs seeds pour savoir s'il est stable.
+- **Le GRU est 2,3 fois plus petit** (14 214 paramètres). C'est lui qui tourne sur l'ESP32 : 16,5 Ko en int8, 53 ms par prédiction. `export_esp32.py` ne sait exporter que le GRU pour l'instant : porter le CNN demanderait un code C de convolution.
+
+Les modèles sont dans `models/` : le GRU (`mlp.pt`, le modèle actif) et le CNN 1D (`models/cnn/`).
 
 ### Quantification
 
@@ -68,7 +71,7 @@ Un CNN 1D est aussi disponible (`--arch cnn`), mais il n'a pas été entraîné 
 
 ### Limites
 
-- **bruit** est la classe la moins nette : 75 % de précision, c'est-à-dire que 25 % des répétitions prédites « bruit » sont en réalité un autre geste. Le z-score par répétition efface l'amplitude, donc un petit mouvement parasite ressemble à un vrai geste après normalisation.
+- Avec le GRU, **bruit** est la classe la moins nette : 75 % de précision, c'est-à-dire que 25 % des répétitions prédites « bruit » sont en réalité un autre geste. Le z-score par répétition efface l'amplitude, donc un petit mouvement parasite ressemble à un vrai geste après normalisation.
 - Toutes les mesures viennent de répétitions découpées à la main. En continu, une fenêtre peut tomber à cheval sur deux gestes.
 
 ## Sur l'ESP32
@@ -129,7 +132,7 @@ acquisition/          dashboard (serveur + page), création des datasets, infér
 esp32_gru/            sketch ESP32 avec le GRU quantifié (gru_model.h et selftest.h sont générés)
 sketchrecupdata/      sketch d'acquisition seul, à 300 Hz
 sketch_original_45Hz/ premier sketch, à 45 Hz
-models/               modèle entraîné (mlp.pt, poids en JSON, rapport de l'entraînement)
+models/               GRU entraîné (mlp.pt, poids en JSON, rapport) ; models/cnn/ : le CNN 1D du benchmark
 nets.py               les trois architectures (MLP, CNN 1D, GRU)
 MLP.py                entraînement et évaluation
 export_esp32.py       quantification et export vers l'ESP32
