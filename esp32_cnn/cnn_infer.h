@@ -10,6 +10,7 @@
 //
 // Quantification : poids en int8, une échelle float par filtre (w = q * échelle) ; biais et calculs en float.
 #pragma once
+#pragma GCC optimize("O3")  // Arduino compile en -Os : les boucles de convolution vont environ 2x plus vite en O3
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
@@ -17,22 +18,30 @@
 #include "cnn_model.h"
 
 // x : in canaux x len pas ; y : out canaux x len pas (ReLU appliquée)
+// Chaque poids est converti en float une seule fois (q * échelle), puis appliqué à toute la ligne
+// de temps : la boucle intérieure est contiguë et sans test de bord (le rembourrage de zéros
+// revient à ne pas sommer hors de la fenêtre).
 static void cnn_conv(const CnnLayer *L, const float *x, int len, float *y) {
   int pad = L->k / 2;
   for (int o = 0; o < L->out; o++) {
     const int8_t *w = L->w + o * L->in * L->k;
+    const float sc = L->s[o];
     float *yo = y + o * len;
-    for (int t = 0; t < len; t++) {
-      float s = 0.0f;
-      for (int i = 0; i < L->in; i++) {
-        const float *xi = x + i * len;
-        const int8_t *wi = w + i * L->k;
-        for (int j = 0; j < L->k; j++) {
-          int u = t + j - pad;
-          if (u >= 0 && u < len) s += (float)wi[j] * xi[u];
-        }
+    for (int t = 0; t < len; t++) yo[t] = 0.0f;
+    for (int i = 0; i < L->in; i++) {
+      const float *xi = x + i * len;
+      const int8_t *wi = w + i * L->k;
+      for (int j = 0; j < L->k; j++) {
+        const float wj = (float)wi[j] * sc;
+        const int off = j - pad;
+        const int t0 = off < 0 ? -off : 0, t1 = off > 0 ? len - off : len;
+        const float *xs = xi + off;
+        for (int t = t0; t < t1; t++) yo[t] += wj * xs[t];
       }
-      s = s * L->s[o] + L->b[o];
+    }
+    const float bo = L->b[o];
+    for (int t = 0; t < len; t++) {
+      float s = yo[t] + bo;
       yo[t] = s > 0.0f ? s : 0.0f;
     }
   }

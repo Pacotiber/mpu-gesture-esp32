@@ -102,19 +102,39 @@ void boucleCnn(void *) {
       if (moy[k] > moy[best]) best = k;
     }
     Serial.printf("pred:%s,conf:%.2f\n", CNN_LABELS[best], moy[best]);
+    vTaskDelay(1);  // laisse tourner la tâche IDLE du cœur 0, même si une inférence dépassait 200 ms (watchdog)
+  }
+}
+
+// Si l'ESP32 redémarre au milieu d'une lecture, le MPU6050 peut garder SDA à 0 et toutes les lectures
+// échouent (valeurs à -0.00). Quelques coups d'horloge sur SCL lui font terminer son octet et libérer le bus.
+void debloquerI2C() {
+  pinMode(21, INPUT_PULLUP);
+  pinMode(22, OUTPUT_OPEN_DRAIN);
+  for (int i = 0; i < 9 && digitalRead(21) == LOW; i++) {
+    digitalWrite(22, LOW);
+    delayMicroseconds(5);
+    digitalWrite(22, HIGH);
+    delayMicroseconds(5);
   }
 }
 
 void setup() {
   Serial.begin(921600);
   delay(1000);
+  debloquerI2C();
   Wire.begin(21, 22);
   Wire.setClock(400000);
 
+  Wire.beginTransmission(IMU);  // remise à zéro complète du capteur
+  Wire.write(0x6B);
+  Wire.write(0x80);
+  Wire.endTransmission();
+  delay(100);
   Wire.beginTransmission(IMU);  // réveil du capteur
   Wire.write(0x6B);
   Wire.write(0);
-  Wire.endTransmission();
+  if (Wire.endTransmission() != 0) Serial.println("ERREUR : le MPU6050 ne repond pas, verifie les fils (SDA 21, SCL 22, 3V3, GND)");
   Wire.beginTransmission(IMU);  // filtre passe-bas ~95 Hz
   Wire.write(0x1A);
   Wire.write(2);
